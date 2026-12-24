@@ -1,0 +1,10 @@
+.build/
+.venv/
+__pycache__/
+dist/
+output/
+release/
+/RELEASING.md
+/libredwg/
+/pdf2imgconv.py
+/img2pdfconv.py
