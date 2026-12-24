@@ -1,0 +1,63 @@
+"""Per-user settings for the PDF and image converters."""
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from conversions import MAX_DPI, MIN_DPI
+
+
+@dataclass(frozen=True)
+class ImageSettings:
+    dpi: int = 100
+    quality: int = 85
+    image_format: str = "PNG"
+
+
+def settings_directory() -> Path:
+    # Keep the existing per-user directories so an upgrade restores earlier settings.
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "PDF Image Converter"
+
+    config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not config.is_absolute():
+        config = Path.home() / ".config"
+    return config / "pdf-image-converter"
+
+
+def load_settings(path: Path, *, formats: tuple[str, ...] = ("PNG", "JPEG")) -> ImageSettings:
+    defaults = ImageSettings(image_format=formats[0])
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return defaults
+    if not isinstance(data, dict):
+        return defaults
+
+    dpi = data.get("dpi")
+    quality = data.get("quality")
+    image_format = data.get("image_format")
+    return ImageSettings(
+        dpi=dpi if type(dpi) is int and MIN_DPI <= dpi <= MAX_DPI else defaults.dpi,
+        quality=quality if type(quality) is int and 1 <= quality <= 100 else defaults.quality,
+        image_format=image_format if image_format in formats else defaults.image_format,
+    )
+
+
+def save_settings(path: Path, values: ImageSettings) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
+            temporary = Path(staged.name)
+            json.dump(asdict(values), staged, indent=2)
+            staged.write("\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

@@ -1,0 +1,27 @@
+# PDF Utils third-party notices
+
+The MIT license in this repository applies to the PDF Utils project code. The release archive includes license texts and a version list under `licenses/` for the separately licensed components it distributes.
+
+| Component | Use and license |
+| --- | --- |
+| CPython and Tk | The Python runtime uses the PSF license and other notices in the Python distribution. Tcl and Tk use their own permissive terms. [Python notices](https://docs.python.org/3.12/license.html) · [Tcl license](https://github.com/tcltk/tcl/blob/core-8-6-16/license.terms) · [Tk license](https://github.com/tcltk/tk/blob/core-8-6-16/license.terms) |
+| Pillow | Image decoding and encoding. The wheel includes its license and notices for bundled codecs and other libraries. [Pillow license](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
+| pypdfium2 and PDFium | PDF processing. The bindings are available under Apache-2.0 or BSD-3-Clause. PDFium uses BSD-style terms and includes additional third-party notices shipped with its wheel. [pypdfium2 licensing](https://pypdfium2.readthedocs.io/en/stable/readme.html#licensing) |
+| ezdxf | DXF processing, under MIT. Its dependencies include NumPy, fontTools, pyparsing, and typing-extensions. Their individual notices and bundled-library notices are in the release archive. [ezdxf license](https://github.com/mozman/ezdxf/blob/master/LICENSE) · [NumPy license](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
+| Packaging | Version parsing, under Apache-2.0 or BSD-2-Clause. [Packaging license](https://github.com/pypa/packaging/blob/main/LICENSE) |
+| TkinterDnD2 and TkDND | Native file dropping. The Python wrapper uses MIT, and its bundled TkDND extension uses the TkDND license terms. [TkinterDnD2](https://pypi.org/project/tkinterdnd2/0.6.2/) · [TkDND terms](https://github.com/petasis/tkdnd/blob/tkdnd-release-test-v2.9.5/license.terms) |
+| PyInstaller | Build tool with a bootloader exception that permits distribution of the generated app under its own license, subject to the dependencies’ licenses. [PyInstaller license](https://pyinstaller.org/en/stable/license.html) |
+
+The native notices in `licenses/runtime/` cover Tcl/Tk and native libraries used by CPython packaging, including OpenSSL, libffi, Expat, zlib, and XZ.
+
+## Separately installed programs
+
+- **LibreCAD** is GPL-2.0 software. The app calls an installed executable to plot DWG and DXF inputs. [LibreCAD license](https://docs.librecad.org/en/latest/appx/licenses.html)
+- **GNU LibreDWG** is GPL-3.0-or-later software. The app calls the standalone `dwg2dxf` program. Public release archives leave LibreDWG and its DLLs to the upstream distributor. [GNU LibreDWG](https://www.gnu.org/software/libredwg/) · [Upstream source and releases](https://github.com/LibreDWG/libredwg/releases/tag/0.15)
+- **Microsoft Visual C++ runtime** is supplied separately by Windows or Microsoft's official redistributable. [Microsoft runtime downloads and terms](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+
+## Windows Setup
+
+The Windows installer is built with Inno Setup. Its optional CAD setup downloads the tested LibreCAD and GNU LibreDWG releases directly from their publishers. When it needs to unpack LibreCAD, Setup uses the official 7-Zip command-line files in its temporary directory. [Inno Setup license](https://github.com/jrsoftware/issrc/blob/is-6_7_4/license.txt) · [7-Zip license and source](https://www.7-zip.org/)
+
+A personal build made with `--local-libredwg` embeds LibreDWG and its bundled native dependencies. Its public redistribution would require its own review of the applicable notices and corresponding-source obligations. Use the `release/` archives for this project’s GitHub releases. [GPLv3 distribution terms](https://www.gnu.org/licenses/gpl-3.0.html#section6)
