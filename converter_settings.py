@@ -49,13 +49,28 @@ def load_settings(path: Path, *, formats: tuple[str, ...] = ("PNG", "JPEG")) -> 
     )
 
 
+def dark_mode_enabled(path: Path) -> bool:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) == "dark"
+    except (OSError, ValueError):
+        return False
+
+
+def save_theme(path: Path, dark: bool) -> None:
+    _write_json(path, "dark" if dark else "light")
+
+
 def save_settings(path: Path, values: ImageSettings) -> None:
+    _write_json(path, asdict(values))
+
+
+def _write_json(path: Path, data: dict | str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
             temporary = Path(staged.name)
-            json.dump(asdict(values), staged, indent=2)
+            json.dump(data, staged, indent=2)
             staged.write("\n")
         temporary.replace(path)
     finally:

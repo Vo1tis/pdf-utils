@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image
 from tkinterdnd2 import COPY, DND_FILES, REFUSE_DROP, TkinterDnD
 
+from appearance import set_window_icon, theme_switch
 from cad_conversion import (
     CAD_EXTENSIONS,
     CAD_OUTPUT_SUFFIXES,
@@ -50,8 +51,8 @@ SETTINGS_FILES = {
 
 
 class ConverterTab(ttk.Frame):
-    def __init__(self, parent, mode, set_busy, close_window, config_dir):
-        super().__init__(parent, padding=(12, 10))
+    def __init__(self, parent, mode, set_busy, config_dir):
+        super().__init__(parent, padding=(12, 10, 12, 6))
         self.mode = mode
         self.set_busy = set_busy
         self.settings_path = config_dir / SETTINGS_FILES[mode]
@@ -59,6 +60,9 @@ class ConverterTab(ttk.Frame):
         self.extensions = {PDF_TO_IMAGES: PDF_EXTENSIONS, IMAGES_TO_PDF: IMAGE_EXTENSIONS, CAD_EXPORT: CAD_EXTENSIONS}[mode]
         self.files = {}
         self.output_parent = None
+        self.output_label = tk.StringVar(value="Same folder as first input")
+        self.status = tk.StringVar()
+        self.footer = None
         self.result = None
         self.running = False
         self.events = queue.Queue()
@@ -67,7 +71,6 @@ class ConverterTab(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self._build_file_list()
         self._build_options()
-        self._build_footer(close_window)
         self._refresh_controls()
 
     def _build_file_list(self):
@@ -83,6 +86,9 @@ class ConverterTab(ttk.Frame):
             self.input_controls.extend((self.move_up, self.move_down))
         for button in self.input_controls:
             button.pack(side="left", padx=(0, 6))
+        ttk.Label(toolbar, textvariable=self.status, width=1, anchor="e").pack(
+            side="right", fill="x", expand=True, padx=(6, 0)
+        )
 
         table = ttk.Frame(self)
         table.grid(row=1, column=0, sticky="nsew")
@@ -103,24 +109,14 @@ class ConverterTab(ttk.Frame):
 
     def _build_options(self):
         self.settings = ttk.LabelFrame(self, text="Conversion settings", padding=(10, 6))
-        self.settings.grid(row=2, column=0, sticky="new", pady=(8, 6))
+        self.settings.grid(row=2, column=0, sticky="nsew", pady=(8, 4))
         self.settings_controls = []
+        self.settings.columnconfigure(1, weight=1)
+        self.image_options = ttk.Frame(self.settings)
+        self.image_options.grid(row=0, column=0, columnspan=3, sticky="w")
+        self._build_image_options(self.image_options)
         if self.mode == CAD_EXPORT:
             self._build_drawing_options(self.settings)
-        else:
-            self._build_image_options(self.settings)
-
-        output = ttk.Frame(self)
-        output.grid(row=3, column=0, sticky="ew", pady=(0, 8))
-        output.columnconfigure(1, weight=1)
-        self.output_label = tk.StringVar(value="Same folder as first input")
-        ttk.Label(output, text="Save under").grid(row=0, column=0, padx=(0, 8))
-        ttk.Entry(output, textvariable=self.output_label, state="readonly").grid(row=0, column=1, sticky="ew")
-        choose_output = ttk.Button(output, text="Browse…", command=self._choose_output)
-        choose_output.grid(row=0, column=2, padx=(8, 0))
-        self.reset_output = ttk.Button(output, text="Use input folder", command=self._reset_output)
-        self.reset_output.grid(row=0, column=3, padx=(6, 0))
-        self.settings_controls.append(choose_output)
 
     def _build_image_options(self, settings):
         saved = load_settings(self.settings_path, formats=self.formats)
@@ -130,22 +126,22 @@ class ConverterTab(ttk.Frame):
 
         column = 0
         if self.mode != IMAGES_TO_PDF:
-            ttk.Label(settings, text="Format").grid(row=0, column=column, padx=(0, 5))
+            ttk.Label(settings, text="Format").grid(row=0, column=column, sticky="w", padx=(0, 5))
             self.format_box = ttk.Combobox(settings, textvariable=self.image_format, values=self.formats, width=7)
-            self.format_box.grid(row=0, column=column + 1, padx=(0, 18))
+            self.format_box.grid(row=0, column=column + 1, sticky="ew", padx=(0, 16))
             self.format_box.bind("<<ComboboxSelected>>", lambda _event: self._refresh_controls())
         else:
             self.image_output = tk.StringVar(value=SINGLE_PDF)
-            ttk.Label(settings, text="Output").grid(row=0, column=column, padx=(0, 5))
+            ttk.Label(settings, text="Output").grid(row=0, column=column, sticky="w", padx=(0, 5))
             self.output_box = ttk.Combobox(
                 settings, textvariable=self.image_output, values=(SINGLE_PDF, SEPARATE_PDFS), width=18
             )
-            self.output_box.grid(row=0, column=column + 1, padx=(0, 16))
+            self.output_box.grid(row=0, column=column + 1, sticky="ew", padx=(0, 16))
             self.output_box.bind("<<ComboboxSelected>>", lambda _event: self._refresh_controls())
         column += 2
 
         dpi_label = "Page DPI" if self.mode == IMAGES_TO_PDF else "Render DPI"
-        ttk.Label(settings, text=dpi_label).grid(row=0, column=column, padx=(0, 5))
+        ttk.Label(settings, text=dpi_label).grid(row=0, column=column, sticky="w", padx=(0, 5))
         self.dpi_box = ttk.Spinbox(settings, from_=MIN_DPI, to=MAX_DPI, textvariable=self.dpi, width=6)
         self.dpi_box.grid(row=0, column=column + 1, padx=(0, 18))
         ttk.Label(settings, text="JPEG quality").grid(row=0, column=column + 2, padx=(0, 5))
@@ -165,7 +161,7 @@ class ConverterTab(ttk.Frame):
         self.librecad_label = tk.StringVar(value=str(self.librecad) if self.librecad else "LibreCAD not found")
 
         paper_options = ttk.Frame(settings)
-        paper_options.grid(row=0, column=0, columnspan=3, sticky="w")
+        paper_options.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(paper_options, text="Paper").pack(side="left", padx=(0, 6))
         paper = ttk.Combobox(paper_options, textvariable=self.paper, values=list(PAPER_SIZES_MM), state="readonly", width=8)
         paper.pack(side="left", padx=(0, 16))
@@ -176,42 +172,11 @@ class ConverterTab(ttk.Frame):
         orientation.pack(side="left")
         ttk.Label(paper_options, text="Fit to page · 10 mm margins").pack(side="left", padx=(12, 0))
 
-        export_options = ttk.Frame(settings)
-        export_options.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        self._build_image_options(export_options)
-
-        settings.columnconfigure(1, weight=1)
         ttk.Label(settings, text="LibreCAD").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(6, 0))
         ttk.Entry(settings, textvariable=self.librecad_label, state="readonly").grid(row=2, column=1, sticky="ew", pady=(6, 0))
         browse = ttk.Button(settings, text="Browse…", command=self._choose_librecad)
         browse.grid(row=2, column=2, padx=(8, 0), pady=(6, 0))
         self.settings_controls.extend((paper, orientation, browse))
-
-    def _build_footer(self, close_window):
-        footer = ttk.Frame(self)
-        footer.grid(row=4, column=0, sticky="ew")
-        footer.columnconfigure(0, weight=1)
-
-        status_area = ttk.Frame(footer)
-        status_area.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        status_area.columnconfigure(0, weight=1)
-        self.status = tk.StringVar()
-        status_label = ttk.Label(status_area, textvariable=self.status, width=1)
-        status_label.grid(row=0, column=0, sticky="ew")
-        status_label.bind("<Configure>", lambda event: status_label.configure(wraplength=event.width))
-        self.progress = ttk.Progressbar(status_area)
-        self.progress.grid(row=1, column=0, sticky="ew", pady=(4, 0))
-
-        buttons = ttk.Frame(footer)
-        buttons.grid(row=0, column=1, sticky="e")
-        self.show_errors = ttk.Button(buttons, text="View errors", command=self._show_errors)
-        self.show_errors.pack(side="left", padx=(0, 6))
-        self.open_output = ttk.Button(buttons, text="Open output folder", command=self._open_output)
-        self.open_output.pack(side="left", padx=(0, 6))
-        self.convert = ttk.Button(buttons, text="Convert", command=self._start)
-        self.convert.pack(side="left", padx=(0, 6))
-        self.close = ttk.Button(buttons, text="Close", command=close_window)
-        self.close.pack(side="left")
 
     def _refresh_controls(self):
         selected = self.file_list.selection()
@@ -239,13 +204,11 @@ class ConverterTab(ttk.Frame):
                 "Higher quality makes larger JPEG files." if uses_jpeg else "PNG uses lossless compression."
             )
 
-        self.reset_output.state(["!disabled" if self.output_parent and not self.running else "disabled"])
-        self.convert.state(["!disabled" if self.files and not self.running else "disabled"])
-        self.open_output.state(["!disabled" if self.result else "disabled"])
-        self.show_errors.state(["!disabled" if self.result and self.result.errors else "disabled"])
+        if self.footer is not None and self.footer.panel is self:
+            self.footer.refresh()
         if not self.running and self.result is None:
             count = len(self.files)
-            self.status.set(f"{count} {'file' if count == 1 else 'files'} queued" if count else "Drop files or a folder into the list.")
+            self.status.set(f"{count} {'file' if count == 1 else 'files'} queued" if count else "")
 
     def _choose_files(self):
         filetypes = {
@@ -338,8 +301,8 @@ class ConverterTab(ttk.Frame):
         self.set_busy(self, True)
         self._refresh_controls()
         self.status.set("Starting conversion…")
-        self.progress.configure(mode="indeterminate")
-        self.progress.start(12)
+        self.footer.progress.configure(mode="indeterminate")
+        self.footer.progress.start(12)
         threading.Thread(target=self._convert, args=(job,)).start()
         self.after(80, self._poll)
 
@@ -415,13 +378,13 @@ class ConverterTab(ttk.Frame):
     def _finish(self, event):
         self.running = False
         self.set_busy(self, False)
-        self.progress.stop()
-        self.progress.configure(mode="determinate", value=0)
+        self.footer.progress.stop()
+        self.footer.progress.configure(mode="determinate", value=0)
         if isinstance(event, ConversionResult):
             self.result = event
             written = event.files_written
             if written:
-                self.progress.configure(value=100)
+                self.footer.progress.configure(value=100)
             outputs_images = self.mode != IMAGES_TO_PDF and self.image_format.get() != "PDF"
             singular = "image" if outputs_images else "PDF"
             label = singular if written == 1 else f"{singular}s"
@@ -463,8 +426,53 @@ class ConverterTab(ttk.Frame):
         details.configure(state="disabled")
 
 
+class ConversionFooter(ttk.Frame):
+    """Keep the destination and actions mapped while the notebook changes pages."""
+
+    def __init__(self, parent, close_window):
+        super().__init__(parent, padding=(18, 10, 18, 0))
+        self.panel = None
+        self.columnconfigure(1, weight=1)
+        ttk.Label(self, text="Save under").grid(row=0, column=0, padx=(0, 8))
+        self.destination = ttk.Entry(self, state="readonly")
+        self.destination.grid(row=0, column=1, sticky="ew")
+        self.browse = ttk.Button(self, text="Browse…", command=lambda: self.panel._choose_output())
+        self.browse.grid(row=0, column=2, padx=(8, 0))
+        self.reset_output = ttk.Button(self, text="Use input folder", command=lambda: self.panel._reset_output())
+        self.reset_output.grid(row=0, column=3, padx=(6, 0))
+
+        actions = ttk.Frame(self)
+        actions.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(8, 0))
+        actions.columnconfigure(0, weight=1)
+        self.progress = ttk.Progressbar(actions)
+        self.progress.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self.show_errors = ttk.Button(actions, text="View errors", command=lambda: self.panel._show_errors())
+        self.open_output = ttk.Button(actions, text="Open output folder", command=lambda: self.panel._open_output())
+        self.convert = ttk.Button(actions, text="Convert", command=lambda: self.panel._start())
+        self.close = ttk.Button(actions, text="Close", command=close_window)
+        for column, button in enumerate((self.show_errors, self.open_output, self.convert, self.close), start=1):
+            button.grid(row=0, column=column, padx=(0 if column == 1 else 6, 0))
+
+    def show(self, panel):
+        if self.panel is panel:
+            return
+        self.panel = panel
+        self.destination.configure(textvariable=panel.output_label)
+        self.progress.configure(value=100 if panel.result and panel.result.files_written else 0)
+        self.refresh()
+
+    def refresh(self):
+        panel = self.panel
+        self.browse.state(["disabled" if panel.running else "!disabled"])
+        self.reset_output.state(["!disabled" if panel.output_parent and not panel.running else "disabled"])
+        self.convert.state(["!disabled" if panel.files and not panel.running else "disabled"])
+        self.open_output.state(["!disabled" if panel.result else "disabled"])
+        self.show_errors.state(["!disabled" if panel.result and panel.result.errors else "disabled"])
+
+
 def create_window(config_dir=None):
     root = TkinterDnD.Tk()
+    config_dir = settings_directory() if config_dir is None else config_dir
     root.title("PDF Utils")
     root.geometry("800x540")
     root.minsize(680, 460)
@@ -474,11 +482,19 @@ def create_window(config_dir=None):
     header.pack(fill="x", pady=(0, 10))
     ttk.Label(header, text="PDF Utils", font=("TkDefaultFont", 18, "bold")).pack(side="left")
     mascot_path = Path(__file__).with_name("assets") / "studious-capybara.png"
-    with Image.open(mascot_path) as mascot, io.BytesIO() as thumbnail:
+    with Image.open(mascot_path) as source, io.BytesIO() as thumbnail:
+        mascot = source.convert("RGBA")
+        if source.mode == "RGB":
+            # Voo's original artwork uses black as the background color.
+            mask = source.convert("L").point(lambda value: min(255, value * 7))
+            mascot.putalpha(mask)
         mascot.thumbnail((64, 64), Image.Resampling.LANCZOS)
         mascot.save(thumbnail, format="PNG")
         root.mascot = tk.PhotoImage(data=thumbnail.getvalue(), master=root)
     ttk.Label(header, image=root.mascot).pack(side="right")
+    set_window_icon(root)
+    root.theme_switch = theme_switch(header, config_dir / "theme.json")
+    root.theme_switch.pack(side="right", padx=(0, 12))
     tabs = ttk.Notebook(content)
     tabs.pack(fill="both", expand=True)
 
@@ -493,17 +509,25 @@ def create_window(config_dir=None):
         else:
             root.destroy()
 
-    config_dir = settings_directory() if config_dir is None else config_dir
+    footer = ConversionFooter(content, close_window)
+    footer.pack(side="bottom", fill="x", before=tabs)
     panels = [
-        ConverterTab(tabs, mode, set_busy, close_window, config_dir)
+        ConverterTab(tabs, mode, set_busy, config_dir)
         for mode in (PDF_TO_IMAGES, IMAGES_TO_PDF, CAD_EXPORT)
     ]
     for panel in panels:
+        panel.footer = footer
         tabs.add(panel, text=panel.mode, padding=4)
+    footer.show(panels[0])
+    tabs.bind("<<NotebookTabChanged>>", lambda event: footer.show(tabs.nametowidget(tabs.select())))
     root.update_idletasks()
     settings_height = max(panel.settings.winfo_reqheight() for panel in panels)
+    # Match the first two label/field pairs using the current font and display scale.
+    widths = [max(panel.image_options.grid_bbox(col, 0)[2] for panel in panels) for col in range(3)]
     for panel in panels:
-        panel.rowconfigure(2, minsize=settings_height + 14)
+        panel.rowconfigure(2, minsize=settings_height + 12)
+        for col, width in enumerate(widths):
+            panel.image_options.columnconfigure(col, minsize=width)
 
     root.protocol("WM_DELETE_WINDOW", close_window)
     return root

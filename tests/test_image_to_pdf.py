@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import pypdfium2 as pdfium
 from PIL import Image
 
-from conversions import merge_images, separate_image_pdfs
+from conversions import merge_images, render_pdfs, separate_image_pdfs
 
 
 class ImageToPdfTests(unittest.TestCase):
@@ -31,6 +31,30 @@ class ImageToPdfTests(unittest.TestCase):
             with closing(document[0]) as first, closing(document[1]) as second:
                 self.assertAlmostEqual(first.get_width(), 144)
                 self.assertAlmostEqual(second.get_width(), 72)
+
+    def test_round_trip_at_double_dpi_has_exact_pixel_dimensions(self):
+        source = self.root / "sample.png"
+        with Image.new("RGB", (240, 160), "red") as image:
+            image.save(source)
+        merged = merge_images([source], self.root, 110, 85, lambda _: None)
+        self.assertFalse(merged.errors)
+        path, = merged.folder.glob("*.pdf")
+        rendered = render_pdfs([path], self.root, 220, "PNG", 85, lambda _: None)
+        self.assertFalse(rendered.errors)
+        output, = rendered.folder.rglob("*.png")
+        with Image.open(output) as image:
+            self.assertEqual(image.size, (480, 320))
+
+    def test_render_preserves_real_fractional_edges(self):
+        path = self.root / "fractional.pdf"
+        with closing(pdfium.PdfDocument.new()) as document:
+            with closing(document.new_page(100.01, 50.1)):
+                document.save(path)
+        result = render_pdfs([path], self.root, 72, "PNG", 85, lambda _: None)
+        self.assertFalse(result.errors)
+        output, = result.folder.rglob("*.png")
+        with Image.open(output) as image:
+            self.assertEqual(image.size, (101, 51))
 
     def test_separate_preserves_names_existing_files_and_other_inputs_after_error(self):
         broken = self.root / "broken.png"

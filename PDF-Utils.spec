@@ -10,6 +10,8 @@ root = Path(SPECPATH)
 native_tools = os.environ.get("PDF_CONVERTER_LIBREDWG_DIR")
 binaries = []
 datas = collect_data_files("ezdxf")
+app_icon = str(root / "assets" / "PDF-Utils.ico")
+datas.append((app_icon, "assets"))
 datas.append((str(root / "assets" / "studious-capybara.png"), "assets"))
 if native_tools:
     tool_dir = Path(native_tools)
@@ -46,6 +48,7 @@ exe = EXE(
     analysis.binaries,
     analysis.datas,
     name="PDF-Utils",
+    icon=app_icon if sys.platform == "win32" else None,
     console=False,
     upx=False,
 )

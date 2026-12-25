@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
-from math import ceil
+from math import ceil, isclose, nextafter
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
@@ -43,6 +43,13 @@ def new_output_folder(parent: Path) -> Path:
 def save_pdf_page_image(page, target: Path, dpi: int, image_format: str, quality: int, *, page_number: int) -> None:
     scale = dpi / 72
     width, height = page.get_size()
+    # PDFium supplies single-precision point sizes and rounds rendered pixels up.
+    # A tiny overshoot on an integral edge would otherwise add a whole pixel.
+    for points in (width, height):
+        pixels = points * scale
+        nearest = round(pixels)
+        if 0 < nearest < pixels and isclose(pixels, nearest, rel_tol=1e-7):
+            scale = nextafter(nearest / points, 0.0)
     if ceil(width * scale) * ceil(height * scale) > MAX_RENDER_PIXELS:
         raise ValueError(f"Page {page_number} is too large at {dpi} DPI. Try a lower DPI.")
 

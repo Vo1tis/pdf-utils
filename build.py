@@ -73,9 +73,11 @@ def package_release(executable: Path, windows: bool) -> Path:
         shutil.copy2(executable, bundle / executable.name)
         for name in ("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copyfile(PROJECT / name, bundle / name)
-        mascot = Path("assets") / "studious-capybara.png"
-        (bundle / mascot.parent).mkdir()
-        shutil.copyfile(PROJECT / mascot, bundle / mascot)
+        (bundle / "docs").mkdir()
+        shutil.copyfile(PROJECT / "docs" / "voo.png", bundle / "docs" / "voo.png")
+        (bundle / "assets").mkdir()
+        for asset in (PROJECT / "assets").glob("*.png"):
+            shutil.copyfile(asset, bundle / "assets" / asset.name)
         copy_notices(bundle / "licenses")
         staging_base = release_dir / f".{archive_name}-{uuid4().hex}"
         archive = staging_base.with_name(staging_base.name + suffix)

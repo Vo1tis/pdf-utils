@@ -2,7 +2,7 @@
 
 Want to turn a PDF into images, or make one image or a dozen into a PDF? PDF Utils does both. It can also export DWG and DXF drawings to PDF, PNG or JPEG.
 
-<img src="assets/studious-capybara.png" width="120" alt="Voo"><br>
+<img src="docs/voo.png" width="64" alt="Voo">
 
 ## Quick start
 
@@ -11,6 +11,8 @@ Get PDF Utils from [Releases](https://github.com/Vo1tis/pdf-utils/releases). On 
 1. Pick a tab and drop in your files or a folder. You can also use **Add files**.
 2. Pick the output format. For **Images to PDF**, you can combine the list into one PDF or make a separate PDF for each image. Use **Move up** and **Move down** to set the page order when combining.
 3. Click **Convert**, then **Open output folder**. Each run gets a fresh folder under **Save under**.
+
+Use the sun and crescent moon beside Voo to switch between light and dark mode. PDF Utils remembers your choice. On Windows, tick **Create shortcut** on the last page of Setup if you want a desktop shortcut.
 
 For image exports, use DPI to change the resolution. JPEG has a quality setting too. The app remembers your last DPI and JPEG quality for each tab.
 

@@ -2,10 +2,12 @@
   #error Run build_installer.py to supply the portable app files.
 #endif
 
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
+#define IconName "PDF-Utils-" + Copy(GetSHA256OfFile(SourcePath + "..\assets\PDF-Utils.ico"), 1, 12) + ".ico"
+#define ProductId "{202231D2-092A-4E95-A6CD-B2D154D05107}"
 
 [Setup]
-AppId={{202231D2-092A-4E95-A6CD-B2D154D05107}
+AppId={{#ProductId}
 AppName=PDF Utils
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\PDF Utils
@@ -16,6 +18,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 UninstallDisplayIcon={app}\PDF-Utils.exe
+SetupIconFile=..\assets\PDF-Utils.ico
 OutputBaseFilename=PDF-Utils-windows-x64-setup
 Compression=lzma2/fast
 WizardStyle=modern
@@ -27,6 +30,7 @@ SetupLogging=yes
 Name: "cad"; Description: "Install CAD support (DWG and DXF)"; Flags: unchecked
 
 [Files]
+Source: "..\assets\PDF-Utils.ico"; DestDir: "{app}\assets"; DestName: "{#IconName}"; Flags: ignoreversion
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{tmp}\pdf-utils-librecad\*"; DestDir: "{app}\cad-tools\librecad"; Flags: external ignoreversion recursesubdirs createallsubdirs; Check: InstallLibreCAD
 Source: "{tmp}\pdf-utils-libredwg\libredwg-0.dll"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion; Check: InstallLibreDWG
@@ -36,13 +40,14 @@ Source: "{tmp}\pdf-utils-libredwg\dwg2dxf.exe"; DestDir: "{app}\cad-tools\libred
 Source: "{tmp}\librecad-path.txt"; DestDir: "{app}\cad-tools"; Flags: external ignoreversion; Check: ConfigureLibreCAD
 
 [Icons]
-Name: "{group}\PDF Utils"; Filename: "{app}\PDF-Utils.exe"
+Name: "{group}\PDF Utils"; Filename: "{app}\PDF-Utils.exe"; IconFilename: "{app}\assets\{#IconName}"
 
 [Run]
 Filename: "{app}\PDF-Utils.exe"; Description: "Open PDF Utils"; Flags: postinstall nowait skipifsilent; Check: CanLaunchApp
 
 [Code]
 const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1';
   VcRuntimeURL = 'https://download.visualstudio.microsoft.com/download/pr/c5d455ba-0384-409f-a5c4-c8faba4b0205/7ACA0477C32519E54D888102ECF02495C8C05F83D61858A73BF75958DDC29835/VC_redist.x64.exe';
   VcRuntimeHash = '7ACA0477C32519E54D888102ECF02495C8C05F83D61858A73BF75958DDC29835';
   LibreCADURL = 'https://github.com/LibreCAD/LibreCAD/releases/download/v2.2.1.6/LibreCAD-v2.2.1.6-win64-msvc.exe';
@@ -54,12 +59,63 @@ const
   SevenZipHash = '9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC';
 
 var
+  DesktopShortcut: TNewCheckListBox;
   DownloadPage: TDownloadWizardPage;
   RestartPending: Boolean;
   LibreCADPrepared: Boolean;
   LibreDWGPrepared: Boolean;
   LibreCADConfigured: Boolean;
   CADProblem: String;
+  UpdateFrom: String;
+
+function InitializeSetup: Boolean;
+var
+  Installed, Directory, ProgramPath: String;
+  ExistingVersion, SetupVersion: Int64;
+  Choice, ExitCode: Integer;
+begin
+  Result := True;
+  if not RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', Installed) or
+     not RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Directory) or
+     (Directory = '') then
+    Exit;
+  ProgramPath := AddBackslash(Directory) + 'PDF-Utils.exe';
+  if not FileExists(ProgramPath) then
+    Exit;
+  if not StrToVersion(Installed, ExistingVersion) or
+     not StrToVersion('{#AppVersion}', SetupVersion) then
+    Exit;
+
+  Log('Found PDF Utils ' + Installed + ' at ' + Directory);
+  if ComparePackedVersion(ExistingVersion, SetupVersion) < 0 then
+  begin
+    UpdateFrom := Installed;
+    Exit;
+  end;
+
+  Result := False;
+  if ComparePackedVersion(ExistingVersion, SetupVersion) > 0 then
+  begin
+    Log('A newer version is installed. Skipping automatic downgrade.');
+    if not WizardSilent then
+      Result := TaskDialogMsgBox('PDF Utils ' + Installed + ' is newer than this installer.',
+        'Going back to {#AppVersion} will replace the installed program.',
+        mbConfirmation, MB_YESNO, ['Keep ' + Installed, 'Downgrade to {#AppVersion}'], 0) = IDNO;
+    Exit;
+  end;
+
+  Log('PDF Utils {#AppVersion} is already installed.');
+  if WizardSilent then
+    Exit;
+  Choice := TaskDialogMsgBox('PDF Utils {#AppVersion} is already installed.',
+    'You can reinstall to repair the app or add CAD support.', mbConfirmation,
+    MB_YESNOCANCEL, ['Open PDF Utils', 'Reinstall', 'Cancel'], 0);
+  if Choice = IDNO then
+    Result := True
+  else if Choice = IDYES then
+    if not Exec(ProgramPath, '', Directory, SW_SHOWNORMAL, ewNoWait, ExitCode) then
+      MsgBox('Could not open PDF Utils. Run Setup again and choose Reinstall.', mbError, MB_OK);
+end;
 
 procedure InitializeWizard;
 begin
@@ -257,8 +313,100 @@ begin
   Result := not RestartPending;
 end;
 
+function DesktopLink: String;
+begin
+  Result := ExpandConstant('{userdesktop}\PDF Utils.lnk');
+end;
+
+procedure SHChangeNotify(Event, Flags: LongWord; Path: String; Unused: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure RefreshDesktopIcon;
+var
+  Shell, Link: Variant;
+begin
+  if not FileExists(DesktopLink) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(DesktopLink);
+    if CompareText(Link.TargetPath, ExpandConstant('{app}\PDF-Utils.exe')) <> 0 then
+      Exit;
+    Link.IconLocation := ExpandConstant('{app}\assets\{#IconName}') + ',0';
+    Link.Save;
+    { SHCNE_UPDATEITEM, SHCNF_PATHW }
+    SHChangeNotify($2000, $5, DesktopLink, 0);
+  except
+    Log('Could not refresh the desktop icon: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpReady) and (UpdateFrom <> '') then
+  begin
+    WizardForm.ReadyLabel.Caption := 'Update PDF Utils from ' + UpdateFrom + ' to {#AppVersion}.';
+    WizardForm.NextButton.Caption := '&Update';
+  end;
+  if (CurPageID <> wpFinished) or WizardSilent then
+    Exit;
+
+  { Inno's postinstall list is populated only when the finished page is shown. }
+  DesktopShortcut := TNewCheckListBox.Create(WizardForm);
+  DesktopShortcut.Parent := WizardForm.FinishedPage;
+  DesktopShortcut.BorderStyle := bsNone;
+  DesktopShortcut.Color := WizardForm.RunList.Color;
+  DesktopShortcut.AddCheckBox('Create shortcut', '', 0, False, True, False, False, nil);
+  DesktopShortcut.Left := WizardForm.RunList.Left;
+  DesktopShortcut.Width := WizardForm.RunList.Width;
+  DesktopShortcut.Height := ScaleY(22);
+  DesktopShortcut.Top := WizardForm.RunList.Top;
+  if WizardForm.RunList.Visible then
+  begin
+    WizardForm.RunList.Height := ScaleY(24);
+    DesktopShortcut.Top := WizardForm.RunList.Top + WizardForm.RunList.Height;
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  ProgramPath: String;
+begin
+  Result := True;
+  if (CurPageID <> wpFinished) or (DesktopShortcut = nil) then
+    Exit;
+  if not DesktopShortcut.Checked[0] or FileExists(DesktopLink) then
+    Exit;
+  ProgramPath := ExpandConstant('{app}\PDF-Utils.exe');
+  try
+    CreateShellLink(DesktopLink, 'PDF Utils', ProgramPath, '', ExpandConstant('{app}'),
+      ExpandConstant('{app}\assets\{#IconName}'), 0, SW_SHOWNORMAL);
+  except
+    SuppressibleMsgBox('Could not create the desktop shortcut.' + #13#10 + GetExceptionMessage,
+      mbInformation, MB_OK, IDOK);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Shell, Link: Variant;
+begin
+  if (CurUninstallStep <> usUninstall) or not FileExists(DesktopLink) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(DesktopLink);
+    if CompareText(Link.TargetPath, ExpandConstant('{app}\PDF-Utils.exe')) = 0 then
+      DeleteFile(DesktopLink);
+  except
+    Log('Could not verify the desktop shortcut target. Leaving the link in place.');
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssPostInstall then
+    RefreshDesktopIcon;
   if (CurStep = ssPostInstall) and (CADProblem <> '') then
     SuppressibleMsgBox('PDF Utils is installed. CAD setup did not finish.' + #13#10 + #13#10 +
       CADProblem + #13#10 + #13#10 + 'Run Setup again and select CAD support to retry.',
