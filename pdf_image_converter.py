@@ -1,6 +1,8 @@
 """Desktop interface for converting PDFs and images."""
 
 import io
+from contextlib import closing
+import pypdfium2 as pdfium
 import os
 import queue
 import subprocess
@@ -14,6 +16,9 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image
 from tkinterdnd2 import COPY, DND_FILES, REFUSE_DROP, TkinterDnD
 
+from page_editor import PageEditor
+from pdf_organizer import organize_pdfs
+from addon_dialog import show_addons
 from appearance import set_window_icon, theme_switch
 from cad_conversion import (
     CAD_EXTENSIONS,
@@ -22,15 +27,20 @@ from cad_conversion import (
     convert_drawings,
     find_dwg2dxf,
     find_librecad,
-    load_dxf_library,
+    cad_available,
 )
 from converter_settings import ImageSettings, load_settings, save_settings, settings_directory
+from password_dialog import PasswordDialog, PasswordRequest, answer_request
 from conversions import (
     IMAGE_EXTENSIONS,
+    _open_pdf,
+    SkipFile,
     MAX_DPI,
     MIN_DPI,
     PDF_EXTENSIONS,
     ConversionResult,
+    CancelBatch,
+    change_pdf_passwords,
     merge_images,
     natural_order,
     render_pdfs,
@@ -41,6 +51,13 @@ from conversions import (
 PDF_TO_IMAGES = "PDF to images"
 IMAGES_TO_PDF = "Images to PDF"
 CAD_EXPORT = "CAD export"
+ORGANIZE_PDF = "Organize PDF"
+MERGE_PDFS = "Merge into one PDF"
+EDIT_COPIES = "One PDF per file"
+SPLIT_PDFS = "Split each PDF"
+PDF_PASSWORDS = "PDF passwords"
+ADD_PASSWORD = "Add password"
+REMOVE_PASSWORD = "Remove password"
 SINGLE_PDF = "Single PDF"
 SEPARATE_PDFS = "One PDF per image"
 SETTINGS_FILES = {
@@ -55,10 +72,12 @@ class ConverterTab(ttk.Frame):
         super().__init__(parent, padding=(12, 10, 12, 6))
         self.mode = mode
         self.set_busy = set_busy
-        self.settings_path = config_dir / SETTINGS_FILES[mode]
+        self.settings_path = config_dir / SETTINGS_FILES[mode] if mode in SETTINGS_FILES else None
         self.formats = tuple(CAD_OUTPUT_SUFFIXES) if mode == CAD_EXPORT else ("PNG", "JPEG")
-        self.extensions = {PDF_TO_IMAGES: PDF_EXTENSIONS, IMAGES_TO_PDF: IMAGE_EXTENSIONS, CAD_EXPORT: CAD_EXTENSIONS}[mode]
+        self.extensions = {PDF_TO_IMAGES: PDF_EXTENSIONS, IMAGES_TO_PDF: IMAGE_EXTENSIONS,
+                           CAD_EXPORT: CAD_EXTENSIONS, PDF_PASSWORDS: PDF_EXTENSIONS, ORGANIZE_PDF: PDF_EXTENSIONS}[mode]
         self.files = {}
+        self.page_plans = {}
         self.output_parent = None
         self.output_label = tk.StringVar(value="Same folder as first input")
         self.status = tk.StringVar()
@@ -80,7 +99,7 @@ class ConverterTab(ttk.Frame):
         self.add_folder = ttk.Button(toolbar, text="Add folder…", command=self._choose_folder)
         self.remove_files = ttk.Button(toolbar, text="Remove", command=self._remove_selected)
         self.input_controls = [self.add_files, self.add_folder, self.remove_files]
-        if self.mode == IMAGES_TO_PDF:
+        if self.mode in (IMAGES_TO_PDF, ORGANIZE_PDF):
             self.move_up = ttk.Button(toolbar, text="Move up", command=lambda: self._move_selected(-1))
             self.move_down = ttk.Button(toolbar, text="Move down", command=lambda: self._move_selected(1))
             self.input_controls.extend((self.move_up, self.move_down))
@@ -93,10 +112,18 @@ class ConverterTab(ttk.Frame):
         table = ttk.Frame(self)
         table.grid(row=1, column=0, sticky="nsew")
         self.file_list = ttk.Treeview(table, columns=("name", "folder"), show="headings")
+        if self.mode == ORGANIZE_PDF:
+            self.file_list.configure(columns=("name", "pages", "folder"))
         self.file_list.heading("name", text="File", anchor="w")
         self.file_list.heading("folder", text="Folder", anchor="w")
         self.file_list.column("name", width=220, minwidth=130)
         self.file_list.column("folder", width=440, minwidth=160)
+        if self.mode == ORGANIZE_PDF:
+            self.file_list.heading("pages", text="Pages", anchor="w")
+            self.file_list.column("name", width=190)
+            self.file_list.column("pages", width=168, minwidth=115)
+            self.file_list.column("folder", width=330)
+            self.file_list.bind("<Double-1>", lambda event: self._edit_pages() if self.file_list.identify_row(event.y) else None)
         self.file_list.bind("<<TreeviewSelect>>", lambda _event: self._refresh_controls())
         self.file_list.bind("<Delete>", lambda _event: self._remove_selected())
         self.file_list.drop_target_register(DND_FILES)
@@ -114,9 +141,87 @@ class ConverterTab(ttk.Frame):
         self.settings.columnconfigure(1, weight=1)
         self.image_options = ttk.Frame(self.settings)
         self.image_options.grid(row=0, column=0, columnspan=3, sticky="w")
+        if self.mode == ORGANIZE_PDF:
+            self._build_organizer(self.image_options)
+            return
+        if self.mode == PDF_PASSWORDS:
+            self._build_password_options(self.image_options)
+            return
         self._build_image_options(self.image_options)
         if self.mode == CAD_EXPORT:
             self._build_drawing_options(self.settings)
+
+    def _build_organizer(self, options):
+        self.settings.configure(text="Organize PDF")
+        self.pdf_output = tk.StringVar(value=MERGE_PDFS)
+        self.split_count = tk.StringVar(value="1")
+        ttk.Label(options, text="Output").grid(row=0, column=0, padx=(0, 6))
+        self.pdf_output_box = ttk.Combobox(options, textvariable=self.pdf_output, width=20, state="readonly",
+                                           values=(MERGE_PDFS, EDIT_COPIES, SPLIT_PDFS))
+        self.pdf_output_box.grid(row=0, column=1, padx=(0, 16))
+        self.pdf_output_box.bind("<<ComboboxSelected>>", lambda _: self._refresh_controls())
+        self.split_options = ttk.Frame(options)
+        self.split_options.grid(row=0, column=2, sticky="w")
+        ttk.Label(self.split_options, text="Every").pack(side="left")
+        self.split_box = ttk.Spinbox(self.split_options, width=5, from_=1, to=99999, textvariable=self.split_count)
+        self.split_box.pack(side="left", padx=5)
+        ttk.Label(self.split_options, text="pages").pack(side="left")
+        self.edit_pages = ttk.Button(options, text="Edit pages…", command=self._edit_pages)
+        self.edit_pages.grid(row=0, column=3, padx=(12, 0))
+        self.settings_controls.extend((self.pdf_output_box, self.split_box, self.edit_pages))
+        self.settings_hint = tk.StringVar()
+        ttk.Label(options, textvariable=self.settings_hint).grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Label(options, text="Exports new copies without passwords. Your original files stay intact.").grid(
+            row=2, column=0, columnspan=4, sticky="w", pady=(5, 0))
+
+    def _edit_pages(self):
+        selected = self.file_list.selection()
+        if self.running or len(selected) != 1:
+            return
+        key = selected[0]
+        source = self.files[key]
+
+        def prompt(path, index, total, retry):
+            request = PasswordRequest(path, index, total, retry)
+            answer_request(self, request)
+            response = request.reply.get()
+            if isinstance(response, CancelBatch):
+                raise response
+            return response
+
+        try:
+            index = self.file_list.index(key) + 1
+            with closing(_open_pdf(source, index, len(self.files), prompt, pdfium.PdfDocument)) as document:
+                document.init_forms()
+                plan = PageEditor(self, source, document, self.page_plans.get(source)).result
+        except (SkipFile, CancelBatch):
+            return
+        except Exception as error:
+            messagebox.showerror("Could not edit pages", f"{source}\n{error}", parent=self)
+            return
+        if plan:
+            self.page_plans[source] = plan
+            summary = f"{len(plan.pages)} of {plan.count}"
+            if any(item.rotation for item in plan.pages):
+                summary += " · rotated"
+            if any(p.number > q.number for p, q in zip(plan.pages, plan.pages[1:])):
+                summary += " · reordered"
+            self.file_list.set(key, "pages", summary)
+            self.result = None
+            self._refresh_controls()
+
+    def _build_password_options(self, settings):
+        self.settings.configure(text="PDF passwords")
+        self.password_action = tk.StringVar(value=ADD_PASSWORD)
+        for column, action in enumerate((ADD_PASSWORD, REMOVE_PASSWORD)):
+            button = ttk.Radiobutton(settings, text=action, variable=self.password_action, value=action,
+                                     command=self._refresh_controls)
+            button.grid(row=0, column=column, padx=(0, 18), sticky="w")
+            self.settings_controls.append(button)
+        self.settings_hint = tk.StringVar()
+        ttk.Label(settings, textvariable=self.settings_hint).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Label(settings, text="Saves new copies and leaves your originals intact.").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(5, 0))
 
     def _build_image_options(self, settings):
         saved = load_settings(self.settings_path, formats=self.formats)
@@ -183,12 +288,36 @@ class ConverterTab(ttk.Frame):
         for control in self.input_controls + self.settings_controls:
             control.state(["disabled" if self.running else "!disabled"])
         self.remove_files.state(["!disabled" if selected and not self.running else "disabled"])
-        if self.mode == IMAGES_TO_PDF:
-            can_reorder = self.image_output.get() == SINGLE_PDF and not self.running
+        if self.mode in (IMAGES_TO_PDF, ORGANIZE_PDF):
+            can_reorder = not self.running and (self.mode == ORGANIZE_PDF or self.image_output.get() == SINGLE_PDF)
             index = self.file_list.index(selected[0]) if can_reorder and len(selected) == 1 else -1
             self.move_up.state(["!disabled" if index > 0 else "disabled"])
             self.move_down.state(["!disabled" if 0 <= index < len(self.files) - 1 else "disabled"])
 
+        if self.mode == ORGANIZE_PDF:
+            self.edit_pages.state(["!disabled" if len(selected) == 1 and not self.running else "disabled"])
+            self.pdf_output_box.configure(state="disabled" if self.running else "readonly")
+            if self.pdf_output.get() == SPLIT_PDFS:
+                self.split_options.grid()
+                self.settings_hint.set("Each file is split after editing. Set Every to 1 for one PDF per page.")
+            else:
+                self.split_options.grid_remove()
+                self.settings_hint.set("Select a file to edit its pages. Use Move up and Move down to change file order.")
+        elif self.mode == PDF_PASSWORDS:
+            if self.password_action.get() == ADD_PASSWORD:
+                self.settings_hint.set("Choose one new password for the selected PDFs when you start.")
+            else:
+                self.settings_hint.set("Enter each PDF’s current password when prompted.")
+        else:
+            self._refresh_image_controls()
+
+        if self.footer is not None and self.footer.panel is self:
+            self.footer.refresh()
+        if not self.running and self.result is None:
+            count = len(self.files)
+            self.status.set(f"{count} {'file' if count == 1 else 'files'} queued" if count else "")
+
+    def _refresh_image_controls(self):
         image_format = self.image_format.get()
         uses_jpeg = self.mode == IMAGES_TO_PDF or image_format == "JPEG"
         self.dpi_box.state(["!disabled" if image_format != "PDF" and not self.running else "disabled"])
@@ -204,15 +333,11 @@ class ConverterTab(ttk.Frame):
                 "Higher quality makes larger JPEG files." if uses_jpeg else "PNG uses lossless compression."
             )
 
-        if self.footer is not None and self.footer.panel is self:
-            self.footer.refresh()
-        if not self.running and self.result is None:
-            count = len(self.files)
-            self.status.set(f"{count} {'file' if count == 1 else 'files'} queued" if count else "")
-
     def _choose_files(self):
         filetypes = {
             PDF_TO_IMAGES: ("PDF files", "*.pdf"),
+            PDF_PASSWORDS: ("PDF files", "*.pdf"),
+            ORGANIZE_PDF: ("PDF files", "*.pdf"),
             IMAGES_TO_PDF: ("Images", ("*.jpg", "*.jpeg", "*.png")),
             CAD_EXPORT: ("CAD drawings", ("*.dwg", "*.dxf")),
         }
@@ -237,7 +362,11 @@ class ConverterTab(ttk.Frame):
             key = str(path.resolve())
             if key not in self.files:
                 self.files[key] = path
-                self.file_list.insert("", "end", iid=key, values=(path.name, str(path.parent)))
+                values = (path.name, "All", str(path.parent)) if self.mode == ORGANIZE_PDF else (path.name, str(path.parent))
+                self.file_list.insert("", "end", iid=key, values=values)
+                if self.mode == ORGANIZE_PDF and not self.file_list.focus():
+                    self.file_list.focus(key)
+                    self.file_list.selection_set(key)
         self._refresh_controls()
         return True
 
@@ -258,7 +387,7 @@ class ConverterTab(ttk.Frame):
         if self.running:
             return
         for key in self.file_list.selection():
-            del self.files[key]
+            self.page_plans.pop(self.files.pop(key), None)
             self.file_list.delete(key)
         self._refresh_controls()
 
@@ -293,6 +422,8 @@ class ConverterTab(ttk.Frame):
         parent = self.output_parent or files[0].parent
         try:
             job = self._conversion_job(files, parent)
+            if job is None:
+                return
         except ValueError as error:
             messagebox.showerror("Cannot start conversion", str(error), parent=self)
             return
@@ -307,6 +438,25 @@ class ConverterTab(ttk.Frame):
         self.after(80, self._poll)
 
     def _conversion_job(self, files, parent):
+        if self.mode == ORGANIZE_PDF:
+            split_every = None
+            if self.pdf_output.get() == SPLIT_PDFS:
+                try:
+                    split_every = int(self.split_count.get())
+                    if not 1 <= split_every <= 99999:
+                        raise ValueError
+                except ValueError:
+                    raise ValueError("Choose a whole number from 1 to 99999 for pages per PDF.") from None
+            return partial(organize_pdfs, files, parent, self.page_plans.copy(), merge=self.pdf_output.get() == MERGE_PDFS,
+                           split_every=split_every, prompt=self._request_password)
+        if self.mode == PDF_PASSWORDS:
+            password = None
+            if self.password_action.get() == ADD_PASSWORD:
+                password = PasswordDialog(self, count=len(files)).result
+                if password is None:
+                    return None
+            return partial(change_pdf_passwords, files, parent, new_password=password, prompt=self._request_password)
+
         image_format = self.image_format.get()
         saved = load_settings(self.settings_path, formats=self.formats)
         dpi, quality = saved.dpi, saved.quality
@@ -330,7 +480,7 @@ class ConverterTab(ttk.Frame):
         if self.mode == CAD_EXPORT:
             job = self._drawing_job(files, parent, settings)
         elif self.mode == PDF_TO_IMAGES:
-            job = partial(render_pdfs, files, parent, dpi, image_format, quality)
+            job = partial(render_pdfs, files, parent, dpi, image_format, quality, prompt=self._request_password)
         else:
             convert_images = merge_images if self.image_output.get() == SINGLE_PDF else separate_image_pdfs
             job = partial(convert_images, files, parent, dpi, quality)
@@ -343,19 +493,24 @@ class ConverterTab(ttk.Frame):
 
     def _drawing_job(self, files, parent, settings):
         if not self.librecad or not self.librecad.is_file():
-            raise ValueError("Select the installed LibreCAD executable using Browse.")
+            raise ValueError("Open Add-ons to get LibreCAD, or choose it with Browse.")
         dwg2dxf = None
         if any(source.suffix.lower() == ".dwg" for source in files):
             dwg2dxf = find_dwg2dxf()
             if dwg2dxf is None:
-                instructions = "Add LibreDWG’s dwg2dxf program to PATH."
-                if sys.platform == "win32" and getattr(sys, "frozen", False):
-                    instructions += " You can also extract the LibreDWG Windows tools into a libredwg folder beside the app."
-                raise ValueError(instructions)
+                raise ValueError("Open Add-ons to install LibreDWG for DWG files.")
         return partial(
             convert_drawings, files, parent, self.paper.get(), self.orientation.get(), self.librecad, dwg2dxf,
             output_format=settings.image_format, dpi=settings.dpi, quality=settings.quality,
         )
+
+    def _request_password(self, source, index, total, retry):
+        request = PasswordRequest(source, index, total, retry)
+        self.events.put(request)
+        reply = request.reply.get()
+        if isinstance(reply, CancelBatch):
+            raise reply
+        return reply
 
     def _convert(self, job):
         try:
@@ -369,6 +524,8 @@ class ConverterTab(ttk.Frame):
                 event = self.events.get_nowait()
                 if isinstance(event, str):
                     self.status.set(event)
+                elif isinstance(event, PasswordRequest):
+                    answer_request(self, event)
                 else:
                     self._finish(event)
                     return
@@ -385,10 +542,17 @@ class ConverterTab(ttk.Frame):
             written = event.files_written
             if written:
                 self.footer.progress.configure(value=100)
-            outputs_images = self.mode != IMAGES_TO_PDF and self.image_format.get() != "PDF"
+            outputs_images = self.mode == PDF_TO_IMAGES or (self.mode == CAD_EXPORT and self.image_format.get() != "PDF")
             singular = "image" if outputs_images else "PDF"
             label = singular if written == 1 else f"{singular}s"
             status = f"Created {written} {label}." if written else "No output files were created."
+            if event.cancelled:
+                status = "Cancelled. " + status
+                self.footer.progress.configure(value=0)
+            if event.unchanged:
+                status += f" Already unlocked: {event.unchanged}."
+            if event.skipped:
+                status += f" Skipped {event.skipped}."
             if event.errors:
                 failures = len(event.errors)
                 status += f" {failures} {'error' if failures == 1 else 'errors'}."
@@ -458,11 +622,15 @@ class ConversionFooter(ttk.Frame):
             return
         self.panel = panel
         self.destination.configure(textvariable=panel.output_label)
-        self.progress.configure(value=100 if panel.result and panel.result.files_written else 0)
+        self.progress.configure(value=100 if panel.result and panel.result.files_written and not panel.result.cancelled else 0)
         self.refresh()
 
     def refresh(self):
         panel = self.panel
+        action = "Save PDFs" if panel.mode == ORGANIZE_PDF else "Convert"
+        if panel.mode == PDF_PASSWORDS:
+            action = "Protect" if panel.password_action.get() == ADD_PASSWORD else "Unlock"
+        self.convert.configure(text=action)
         self.browse.state(["disabled" if panel.running else "!disabled"])
         self.reset_output.state(["!disabled" if panel.output_parent and not panel.running else "disabled"])
         self.convert.state(["!disabled" if panel.files and not panel.running else "disabled"])
@@ -475,7 +643,8 @@ def create_window(config_dir=None):
     config_dir = settings_directory() if config_dir is None else config_dir
     root.title("PDF Utils")
     root.geometry("800x540")
-    root.minsize(680, 460)
+    # Keep several selectable rows visible above the shared options and footer.
+    root.minsize(680, 510)
     content = ttk.Frame(root, padding=16)
     content.pack(fill="both", expand=True)
     header = ttk.Frame(content)
@@ -495,15 +664,37 @@ def create_window(config_dir=None):
     set_window_icon(root)
     root.theme_switch = theme_switch(header, config_dir / "theme.json")
     root.theme_switch.pack(side="right", padx=(0, 12))
+    addons = ttk.Button(header, text="Add-ons", command=lambda: show_addons(root, activate_cad))
+    addons.pack(side="right", padx=(0, 14))
     tabs = ttk.Notebook(content)
     tabs.pack(fill="both", expand=True)
 
     def set_busy(active, busy):
+        addons.state(["disabled" if busy else "!disabled"])
         for tab in tabs.tabs():
             if tab != str(active):
                 tabs.tab(tab, state="disabled" if busy else "normal")
 
+    def activate_cad():
+        for panel in panels:
+            if panel.mode == CAD_EXPORT:
+                if not panel.librecad or not panel.librecad.is_file():
+                    panel.librecad = find_librecad()
+                    if panel.librecad:
+                        panel.librecad_label.set(str(panel.librecad))
+                tabs.select(panel)
+                return
+        panel = ConverterTab(tabs, CAD_EXPORT, set_busy, config_dir)
+        panel.footer = footer
+        panels.append(panel)
+        tabs.add(panel, text=CAD_EXPORT, padding=4)
+        align_settings()
+        tabs.select(panel)
+
     def close_window():
+        if root.grab_current() is not None:
+            root.grab_current().bell()
+            return
         if any(panel.running for panel in panels):
             messagebox.showinfo("Conversion in progress", "Let the current conversion finish before closing.", parent=root)
         else:
@@ -511,33 +702,85 @@ def create_window(config_dir=None):
 
     footer = ConversionFooter(content, close_window)
     footer.pack(side="bottom", fill="x", before=tabs)
+    modes = [PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF]
+    if cad_available():
+        modes.append(CAD_EXPORT)
     panels = [
         ConverterTab(tabs, mode, set_busy, config_dir)
-        for mode in (PDF_TO_IMAGES, IMAGES_TO_PDF, CAD_EXPORT)
+        for mode in modes
     ]
     for panel in panels:
         panel.footer = footer
         tabs.add(panel, text=panel.mode, padding=4)
     footer.show(panels[0])
     tabs.bind("<<NotebookTabChanged>>", lambda event: footer.show(tabs.nametowidget(tabs.select())))
-    root.update_idletasks()
-    settings_height = max(panel.settings.winfo_reqheight() for panel in panels)
-    # Match the first two label/field pairs using the current font and display scale.
-    widths = [max(panel.image_options.grid_bbox(col, 0)[2] for panel in panels) for col in range(3)]
-    for panel in panels:
-        panel.rowconfigure(2, minsize=settings_height + 12)
-        for col, width in enumerate(widths):
-            panel.image_options.columnconfigure(col, minsize=width)
 
+    def align_settings():
+        root.update_idletasks()
+        settings_height = max(panel.settings.winfo_reqheight() for panel in panels)
+        # Match the first two label/field pairs using the current font and display scale.
+        image_panels = [panel for panel in panels if panel.mode not in (PDF_PASSWORDS, ORGANIZE_PDF)]
+        widths = [max(panel.image_options.grid_bbox(col, 0)[2] for panel in image_panels) for col in range(3)]
+        for panel in panels:
+            panel.rowconfigure(2, minsize=settings_height + 12)
+            if panel.mode in (PDF_PASSWORDS, ORGANIZE_PDF):
+                continue
+            for col, width in enumerate(widths):
+                panel.image_options.columnconfigure(col, minsize=width)
+
+    align_settings()
     root.protocol("WM_DELETE_WINDOW", close_window)
     return root
 
 
 if __name__ == "__main__":
     app = create_window()
-    if sys.argv[1:] == ["--check-startup"]:
+    if sys.argv[1:] in (["--check-startup"], ["--check-cad"]):
         app.withdraw()
-        load_dxf_library()
+        if sys.argv[1] == "--check-cad":
+            if not cad_available():
+                raise RuntimeError("Missing CAD add-on.")
+            from cad_conversion import _prepare_plot_dxf
+            from tempfile import TemporaryDirectory
+
+            with TemporaryDirectory() as folder:
+                drawing = Path(folder) / "sample.dxf"
+                drawing.write_text("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", encoding="ascii")
+                _prepare_plot_dxf(drawing)
+                if b"$INSUNITS" not in drawing.read_bytes():
+                    raise RuntimeError("CAD preparation failed.")
+        # Exercise the native PDF backend inside the packaged executable.
+        import pikepdf
+
+        with io.BytesIO() as data, pikepdf.new() as sample:
+            sample.add_blank_page()
+            sample.save(data, encryption=pikepdf.Encryption(owner="startup", user="startup", R=6))
+            data.seek(0)
+            with pikepdf.open(data, password="startup") as check:
+                if not check.is_encrypted or len(check.pages) != 1:
+                    raise RuntimeError("The PDF password startup check failed.")
+        # Exercise page import, reordering and relative rotation inside each frozen build.
+        from tempfile import TemporaryDirectory
+        from pdf_organizer import Page, PagePlan
+
+        with TemporaryDirectory() as folder, pikepdf.new() as sample:
+            original = Path(folder) / "original.pdf"
+            sample.add_blank_page(page_size=(120, 200))
+            sample.add_blank_page(page_size=(180, 240))
+            sample.add_blank_page(page_size=(300, 450))
+            sample.save(original)
+            data = original.read_bytes()
+            plan = PagePlan(3, (Page(3, 90), Page(1)))
+            for merge, size in ((True, None), (False, 1)):
+                output = organize_pdfs([original], Path(folder), {original: plan}, lambda _: None,
+                                       merge=merge, split_every=size)
+                pages = []
+                for item in sorted(output.folder.glob("*.pdf")):
+                    with pikepdf.open(item) as check:
+                        pages.extend((int(p.MediaBox[2]), int(p.get("/Rotate", 0))) for p in check.pages)
+                if (output.errors or output.files_written != (1 if merge else 2)
+                        or pages != [(300, 90), (120, 0)] or data != original.read_bytes()):
+                    raise RuntimeError("The PDF organizer startup check failed.")
         app.update_idletasks()
         app.destroy()
     else:

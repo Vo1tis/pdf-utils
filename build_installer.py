@@ -1,6 +1,7 @@
 """Build the Windows setup EXE from the portable release ZIP."""
 
 import argparse
+import hashlib
 import os
 import platform
 import shutil
@@ -47,6 +48,11 @@ def main() -> None:
     if not archive.is_file():
         parser.error(f"{archive.name} is missing. Run python build.py on Windows x64 first.")
 
+    addon = RELEASE / "PDF-Utils-CAD-windows-x64.zip"
+    if not addon.is_file():
+        parser.error(f"{addon.name} is missing. Run python build.py first.")
+    with addon.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
     work = PROJECT / ".build"
     work.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=work, prefix="installer-") as directory:
@@ -58,7 +64,7 @@ def main() -> None:
             if not (payload / name).is_file():
                 parser.error(f"{archive.name} is missing PDF-Utils/{name}.")
         subprocess.run(
-            [str(compiler.resolve()), "/Qp", f"/DPayloadDir={payload}", f"/O{RELEASE}", str(INNO_SCRIPT)],
+            [str(compiler.resolve()), "/Qp", f"/DPayloadDir={payload}", f"/DCADHash={digest}", f"/O{RELEASE}", str(INNO_SCRIPT)],
             cwd=PROJECT,
             check=True,
         )

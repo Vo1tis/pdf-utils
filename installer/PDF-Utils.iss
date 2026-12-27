@@ -2,7 +2,7 @@
   #error Run build_installer.py to supply the portable app files.
 #endif
 
-#define AppVersion "0.2.0"
+#define AppVersion "0.3.0"
 #define IconName "PDF-Utils-" + Copy(GetSHA256OfFile(SourcePath + "..\assets\PDF-Utils.ico"), 1, 12) + ".ico"
 #define ProductId "{202231D2-092A-4E95-A6CD-B2D154D05107}"
 
@@ -39,6 +39,8 @@ Source: "{tmp}\pdf-utils-libredwg\README.txt"; DestDir: "{app}\cad-tools\libredw
 Source: "{tmp}\pdf-utils-libredwg\dwg2dxf.exe"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion; Check: InstallLibreDWG
 Source: "{tmp}\librecad-path.txt"; DestDir: "{app}\cad-tools"; Flags: external ignoreversion; Check: ConfigureLibreCAD
 
+Source: "{tmp}\pdf-utils-addon\cad-tools\*"; DestDir: "{app}\cad-tools"; Flags: external ignoreversion recursesubdirs createallsubdirs; Check: InstallAddon
+
 [Icons]
 Name: "{group}\PDF Utils"; Filename: "{app}\PDF-Utils.exe"; IconFilename: "{app}\assets\{#IconName}"
 
@@ -47,6 +49,9 @@ Filename: "{app}\PDF-Utils.exe"; Description: "Open PDF Utils"; Flags: postinsta
 
 [Code]
 const
+  AddonName = 'PDF-Utils-CAD-windows-x64.zip';
+  AddonHash = '{#CADHash}';
+  AddonURL = 'https://github.com/Vo1tis/pdf-utils/releases/download/v{#AppVersion}/';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1';
   VcRuntimeURL = 'https://download.visualstudio.microsoft.com/download/pr/c5d455ba-0384-409f-a5c4-c8faba4b0205/7ACA0477C32519E54D888102ECF02495C8C05F83D61858A73BF75958DDC29835/VC_redist.x64.exe';
   VcRuntimeHash = '7ACA0477C32519E54D888102ECF02495C8C05F83D61858A73BF75958DDC29835';
@@ -66,6 +71,7 @@ var
   LibreDWGPrepared: Boolean;
   LibreCADConfigured: Boolean;
   CADProblem: String;
+  AddonPrepared: Boolean;
   UpdateFrom: String;
 
 function InitializeSetup: Boolean;
@@ -269,17 +275,40 @@ begin
   Log('Prepared an app-local copy of the LibreDWG helper.');
 end;
 
+function InstallAddon: Boolean;
+begin
+  Result := AddonPrepared;
+end;
+
+procedure PrepareAddon;
+var
+  PackageFile, Destination: String;
+begin
+  PackageFile := ExpandConstant('{src}\') + AddonName;
+  if not FileExists(PackageFile) then
+    PackageFile := Fetch(AddonURL + AddonName, AddonName, AddonHash);
+  if CompareText(GetSHA256OfFile(PackageFile), AddonHash) <> 0 then
+    RaiseException('The CAD add-on does not match this installer.');
+  Destination := ExpandConstant('{tmp}\pdf-utils-addon');
+  ExtractArchive(PackageFile, Destination, '', True, nil);
+  if not FileExists(Destination + '\cad-tools\PDF-Utils-CAD-v1.exe') then
+    RaiseException('The CAD add-on is missing its drawing converter.');
+  AddonPrepared := True;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   LibreCADPrepared := False;
   LibreDWGPrepared := False;
   LibreCADConfigured := False;
+  AddonPrepared := False;
   CADProblem := '';
   Result := PrepareRuntime(NeedsRestart);
   if (Result <> '') or not WizardIsTaskSelected('cad') then
     Exit;
 
   try
+    PrepareAddon;
     PrepareLibreCAD;
     PrepareLibreDWG;
   except

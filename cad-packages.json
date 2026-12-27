@@ -1,0 +1,32 @@
+{
+  "win_plot": {
+    "url": "https://github.com/LibreCAD/LibreCAD/releases/download/v2.2.1.6/LibreCAD-v2.2.1.6-win64-msvc.exe",
+    "sha256": "0cd876d0e3fbfcdcdb85e5019080aca243908f4ad5c3b3c93a55ee9ba154f95b",
+    "size": 84583257
+  },
+  "win_dwg": {
+    "url": "https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15-win64.zip",
+    "sha256": "d1470a554df855d6adc6423e6e6dc564ff1ac64506d552c34816ce6b454e23da",
+    "size": 13193849
+  },
+  "seven": {
+    "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+    "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+    "size": 1659704
+  },
+  "linux_plot": {
+    "url": "https://github.com/LibreCAD/LibreCAD/releases/download/v2.2.1.6/LibreCAD-v2.2.1.6-x86_64.AppImage",
+    "sha256": "f2d86e6a40ec684b758c821eff3496a7d36e69f17519cde0b508a66d72c5754c",
+    "size": 82846008
+  },
+  "linux_dwg": {
+    "url": "https://github.com/JuliaBinaryWrappers/LibreDWG_jll.jl/releases/download/LibreDWG-v0.13.4%2B0/LibreDWG.v0.13.4.x86_64-linux-gnu.tar.gz",
+    "sha256": "521216527b73f953c26c6202e972676ad14c8ad812fc15f9c4af31ae2681f0b4",
+    "size": 9427420
+  },
+  "bootstrap": {
+    "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+    "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc",
+    "size": 600064
+  }
+}

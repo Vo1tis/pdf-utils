@@ -1,7 +1,6 @@
 """Plot 2D DWG and DXF drawings with LibreCAD."""
 
 import ctypes
-import json
 import os
 import shutil
 import subprocess
@@ -13,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 import pypdfium2 as pdfium
 
+from converter_settings import settings_directory
 from conversions import ConversionResult, Progress, new_output_folder, save_pdf_page_image
 
 
@@ -20,11 +20,21 @@ from conversions import ConversionResult, Progress, new_output_folder, save_pdf_
 PAPER_SIZES_MM = {"A4": (210, 297), "A3": (297, 420), "A2": (420, 594), "Letter": (216, 279)}
 CAD_EXTENSIONS = {".dwg", ".dxf"}
 CAD_OUTPUT_SUFFIXES = {"PDF": ".pdf", "PNG": ".png", "JPEG": ".jpg"}
-DEFAULT_PLOT_LINEWEIGHT = 18  # DXF stores lineweight in hundredths of a millimeter.
+
+
+def tool_folders() -> tuple[Path, ...]:
+    user = settings_directory() / "cad-tools"
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent / "cad-tools", user
+    return (user,)
 
 
 def find_librecad() -> Path | None:
     executable = "LibreCAD.exe" if sys.platform == "win32" else "librecad"
+    for folder in tool_folders():
+        private = folder / "librecad" / (executable if sys.platform == "win32" else "AppRun")
+        if private.is_file() and (sys.platform == "win32" or os.access(private, os.X_OK)):
+            return private
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         setup_path = Path(sys.executable).parent / "cad-tools" / "librecad-path.txt"
         try:
@@ -48,21 +58,25 @@ def find_librecad() -> Path | None:
 
 
 def find_dwg2dxf() -> Path | None:
+    for folder in tool_folders():
+        private = folder / "libredwg" / ("dwg2dxf.exe" if sys.platform == "win32" else "bin/dwg2dxf")
+        if private.is_file() and (sys.platform == "win32" or os.access(private, os.X_OK)):
+            return private
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         bundled = Path(sys._MEIPASS) / "dwg2dxf.exe"
         if bundled.is_file():
             return bundled
         base = Path(sys.executable).parent
-        for directory in (base / "cad-tools" / "libredwg", base / "libredwg"):
-            installed = directory / "dwg2dxf.exe"
-            if installed.is_file():
-                return installed
+        installed = base / "libredwg" / "dwg2dxf.exe"
+        if installed.is_file():
+            return installed
     on_path = shutil.which("dwg2dxf")
     return Path(on_path).resolve() if on_path else None
 
 
 def _run_tool(tool: Path, args: list[str], workdir: Path) -> None:
     env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     options = {}
     frozen = getattr(sys, "frozen", False)
     if sys.platform == "win32":
@@ -108,71 +122,29 @@ def _run_tool(tool: Path, args: list[str], workdir: Path) -> None:
             raise ValueError(f"{tool.stem} exited with code {process.returncode}.\n{details}")
 
 
-def load_dxf_library():
-    if sys.platform == "win32" and getattr(sys, "frozen", False):
-        bundle = Path(sys._MEIPASS)
-        manifest = bundle / "windows-runtime-aliases.json"
-        if manifest.is_file():
-            # Windows NumPy wheels can import the VC runtime under a wheel-specific DLL name.
-            system_path = ctypes.create_unicode_buffer(32768)
-            if not ctypes.windll.kernel32.GetSystemDirectoryW(system_path, len(system_path)):
-                raise ctypes.WinError()
-            for name, runtime in json.loads(manifest.read_text(encoding="utf-8")).items():
-                destination = bundle / name
-                if not destination.is_file():
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(Path(system_path.value) / runtime, destination)
-    import ezdxf
+def cad_helper() -> Path:
+    name = "PDF-Utils-CAD-v1" + (".exe" if sys.platform == "win32" else "")
+    for folder in tool_folders():
+        candidate = folder / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return tool_folders()[0] / name
 
-    return ezdxf
+
+def cad_available() -> bool:
+    if not getattr(sys, "frozen", False):
+        return True
+    helper = cad_helper()
+    return helper.is_file() and os.access(helper, os.X_OK)
 
 
 def _prepare_plot_dxf(path: Path) -> None:
-    ezdxf = load_dxf_library()
-    from ezdxf.lldxf.const import LINEWEIGHT_BYBLOCK, LINEWEIGHT_BYLAYER, LINEWEIGHT_DEFAULT
+    if getattr(sys, "frozen", False):
+        _run_tool(cad_helper(), [path.name], path.parent)
+    else:
+        from cad_preprocessor import prepare_plot_dxf
 
-    try:
-        drawing = ezdxf.readfile(path)
-    except ezdxf.DXFStructureError:
-        from ezdxf import recover
-
-        drawing, _ = recover.readfile(path)
-
-    if drawing.dxfversion == ezdxf.DXF12:
-        drawing.dxfversion = ezdxf.DXF2000
-
-    default_weights = (LINEWEIGHT_DEFAULT, 0)
-    for layer in drawing.layers:
-        if layer.dxf.lineweight in default_weights:
-            layer.dxf.lineweight = DEFAULT_PLOT_LINEWEIGHT
-
-    for block in drawing.blocks:
-        for dimension in block.query("DIMENSION"):
-            if not dimension.get_geometry_block():
-                continue
-            layer = dimension.dxf.layer
-            lineweight = dimension.dxf.get("lineweight", LINEWEIGHT_BYLAYER)
-            linetype = dimension.dxf.get("linetype", "BYLAYER")
-            # Plot the saved dimension primitives so LibreCAD need not rebuild their annotations.
-            for primitive in dimension.explode(target_layout=block):
-                if primitive.dxftype() == "POINT" and primitive.dxf.layer.casefold() == "defpoints":
-                    block.delete_entity(primitive)
-                    continue
-                if primitive.dxf.layer == "0":
-                    primitive.dxf.layer = layer
-                if primitive.dxf.get("lineweight", LINEWEIGHT_BYLAYER) == LINEWEIGHT_BYBLOCK:
-                    primitive.dxf.lineweight = lineweight
-                if primitive.dxf.get("linetype", "BYLAYER").upper() == "BYBLOCK":
-                    primitive.dxf.linetype = linetype
-
-        for entity in block:
-            if entity.dxf.is_supported("lineweight") and entity.dxf.get("lineweight", LINEWEIGHT_BYLAYER) in default_weights:
-                entity.dxf.lineweight = DEFAULT_PLOT_LINEWEIGHT
-
-    # LibreCAD 2.2.1 interprets its paper dimensions in drawing units. Fit-to-page
-    # only needs the relative geometry, so give the scratch plot millimeter units.
-    drawing.units = ezdxf.units.MM
-    drawing.saveas(path)
+        prepare_plot_dxf(path)
 
 
 def convert_drawings(

@@ -46,6 +46,27 @@ class AppearanceTests(unittest.TestCase):
                     self.assertEqual(has_red, size[0] >= 48)
 
     @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "needs a desktop or Xvfb")
+    def test_core_tabs_work_without_cad(self):
+        from tkinter import ttk
+        from unittest.mock import patch
+        from pdf_image_converter import create_window, PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF
+
+        with patch("pdf_image_converter.cad_available", return_value=False):
+            app = create_window(self.directory)
+        try:
+            app.update()
+            tabs = next(w for w in app.winfo_children()[0].winfo_children() if isinstance(w, ttk.Notebook))
+            self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()],
+                             [PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF])
+            for tab in tabs.tabs():
+                tabs.select(tab)
+                app.update()
+                panel = app.nametowidget(tab)
+                self.assertIs(panel.footer.panel, panel)
+        finally:
+            app.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "needs a desktop or Xvfb")
     def test_switch_updates_all_tabs_and_persists_without_resetting_inputs(self):
         from tkinter import ttk
 
@@ -56,7 +77,8 @@ class AppearanceTests(unittest.TestCase):
             app.update()
             tabs = next(widget for widget in app.winfo_children()[0].winfo_children() if isinstance(widget, ttk.Notebook))
             panels = [app.nametowidget(item) for item in tabs.tabs()]
-            self.assertEqual(len(panels), 3)
+            self.assertEqual([panel.mode for panel in panels],
+                             ["PDF to images", "Images to PDF", "PDF passwords", "Organize PDF", "CAD export"])
             self.assertFalse(app.theme_switch.instate(["selected"]))
             panels[0].dpi.set("177")
             style = ttk.Style(app)
@@ -111,8 +133,18 @@ class AppearanceTests(unittest.TestCase):
                     self.assertIs(footer.panel, panel)
                     self.assertEqual(footer.destination.get(), panel.output_label.get())
                     self.assertEqual(footer.reset_output.instate(["disabled"]), panel is not panels[0])
-                    controls = (panel.file_list, panel.settings, panel.dpi_box, panel.quality_box,
-                                footer.destination, footer.progress, footer.convert)
+                    controls = (panel.file_list, panel.settings, footer.destination, footer.progress,
+                                footer.convert, footer.close)
+                    if panel.mode not in ("PDF passwords", "Organize PDF"):
+                        fields = (panel.dpi_box.winfo_rootx(), panel.dpi_box.winfo_rooty(),
+                                  panel.quality_box.winfo_rootx(), panel.quality_box.winfo_rooty())
+                        if panel is panels[0]:
+                            expected_fields = fields
+                        self.assertEqual(fields, expected_fields)
+                    row = panel.file_list.insert("", "end", values=("Example", ""))
+                    x, y, width, height = panel.file_list.bbox(row)
+                    self.assertLessEqual(y + height, panel.file_list.winfo_height())
+                    panel.file_list.delete(row)
                     positions.add(tuple((w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height())
                                         for w in controls))
                     self.assertLessEqual(abs(2 * (footer.progress.winfo_rooty() - footer.convert.winfo_rooty())

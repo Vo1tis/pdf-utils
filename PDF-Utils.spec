@@ -9,17 +9,26 @@ from PyInstaller.utils.hooks import collect_data_files
 root = Path(SPECPATH)
 native_tools = os.environ.get("PDF_CONVERTER_LIBREDWG_DIR")
 binaries = []
-datas = collect_data_files("ezdxf")
+cad = os.environ.get("PDF_UTILS_BUILD_CAD") == "1"
+datas = collect_data_files("ezdxf") if cad else []
 app_icon = str(root / "assets" / "PDF-Utils.ico")
-datas.append((app_icon, "assets"))
-datas.append((str(root / "assets" / "studious-capybara.png"), "assets"))
+if not cad:
+    datas.append((str(root / "cad-packages.json"), "."))
+    datas.append((os.environ["PDF_UTILS_CAD_MANIFEST"], "."))
+    datas.append((app_icon, "assets"))
+    datas.append((str(root / "assets" / "studious-capybara.png"), "assets"))
 if native_tools:
     tool_dir = Path(native_tools)
     for name in ("dwg2dxf.exe", "libredwg-0.dll", "libiconv-2.dll"):
         binaries.append((str(tool_dir / name), "."))
     datas.append((str(tool_dir / "README.txt"), "libredwg"))
 
-analysis = Analysis([str(root / "pdf_image_converter.py")], binaries=binaries, datas=datas)
+hooks = [str(root / "windows_runtime.py")] if sys.platform == "win32" and not native_tools else []
+entry = "cad_preprocessor.py" if cad else "pdf_image_converter.py"
+analysis = Analysis(
+    [str(root / entry)], binaries=binaries, datas=datas, runtime_hooks=hooks,
+    excludes=["tkinter", "PIL"] if cad else ["cad_preprocessor", "ezdxf", "numpy", "fontTools", "pyparsing"],
+)
 if sys.platform.startswith("linux"):
     analysis.exclude_system_libraries(list_of_exceptions=["libpython*"])
 elif sys.platform == "win32" and not native_tools:
@@ -47,8 +56,8 @@ exe = EXE(
     analysis.scripts,
     analysis.binaries,
     analysis.datas,
-    name="PDF-Utils",
+    name="PDF-Utils-CAD-v1" if cad else "PDF-Utils",
     icon=app_icon if sys.platform == "win32" else None,
-    console=False,
+    console=cad,
     upx=False,
 )
