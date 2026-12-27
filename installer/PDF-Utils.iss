@@ -2,7 +2,7 @@
   #error Run build_installer.py to supply the portable app files.
 #endif
 
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 #define IconName "PDF-Utils-" + Copy(GetSHA256OfFile(SourcePath + "..\assets\PDF-Utils.ico"), 1, 12) + ".ico"
 #define ProductId "{202231D2-092A-4E95-A6CD-B2D154D05107}"
 

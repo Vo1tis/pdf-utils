@@ -48,14 +48,21 @@ class PageEditor(simpledialog.Dialog):
         frame.pack_propagate(False)
         self.preview = ttk.Label(frame, anchor="center", justify="center", wraplength=198)
         self.preview.pack(fill="both", expand=True)
+        selection = ttk.Frame(content)
+        selection.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Label(selection, text="Select by order").pack(side="left", padx=(0, 8))
+        for label, offset, step in (("Odd pages", 0, 2), ("Even pages", 1, 2), ("Select all", 0, 1)):
+            ttk.Button(selection, text=label, command=lambda start=offset, stride=step: self._select_rows(start, stride)
+                       ).pack(side="left", padx=(0, 5))
+
         tools = ttk.Frame(content)
-        tools.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        tools.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         for text, command in (("Move up", lambda: self._move(-1)), ("Move down", lambda: self._move(1)),
                               ("Rotate left", lambda: self._rotate(-90)), ("Rotate right", lambda: self._rotate(90)),
                               ("Remove", self._remove)):
             ttk.Button(tools, text=text, command=command).pack(side="left", padx=(0, 5))
         select = ttk.Frame(content)
-        select.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        select.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         ttk.Label(select, text="Keep in order").pack(side="left", padx=(0, 8))
         self.ranges = ttk.Entry(select, width=20)
         self.ranges.pack(side="left", fill="x", expand=True)
@@ -64,7 +71,7 @@ class PageEditor(simpledialog.Dialog):
         ttk.Button(select, text="Reset all", command=self._reset).pack(side="left")
         self.note = StringVar(value="Enter original page numbers, e.g. 4, 1-3. Use Ctrl or Shift to select several rows.")
         ttk.Label(content, textvariable=self.note, wraplength=530).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+            row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self._refresh([self.pages[0].number])
         return self.table
 
@@ -109,6 +116,16 @@ class PageEditor(simpledialog.Dialog):
             if self.pages[i].number in selected and self.pages[i + step].number not in selected:
                 self.pages[i], self.pages[i + step] = self.pages[i + step], self.pages[i]
         self._refresh([p.number for p in self.pages if p.number in selected])
+
+    def _select_rows(self, start, stride):
+        rows = self.table.get_children()[start::stride]
+        self.table.selection_set(rows)
+        if rows:
+            self.table.focus(rows[0])
+            self.table.see(rows[0])
+        else:
+            self.preview.configure(image="", text="No matching pages")
+        self.table.focus_set()
 
     def _rotate(self, degrees):
         selected = list(map(int, self.table.selection()))

@@ -17,8 +17,12 @@ from PIL import Image
 from tkinterdnd2 import COPY, DND_FILES, REFUSE_DROP, TkinterDnD
 
 from page_editor import PageEditor
+from pdf_compression import Proposal, compress_pdfs, size_label, target_bytes
+from compression_review import CompressionReview
 from pdf_organizer import organize_pdfs
 from addon_dialog import show_addons
+from office_conversion import OFFICE_TYPES, convert_office, find_office, is_office_document
+from converter_settings import office_enabled
 from appearance import set_window_icon, theme_switch
 from cad_conversion import (
     CAD_EXTENSIONS,
@@ -29,10 +33,11 @@ from cad_conversion import (
     find_librecad,
     cad_available,
 )
-from converter_settings import ImageSettings, load_settings, save_settings, settings_directory
+from converter_settings import ImageSettings, load_settings, save_librecad, save_settings, settings_directory
 from password_dialog import PasswordDialog, PasswordRequest, answer_request
 from conversions import (
     IMAGE_EXTENSIONS,
+    SHEET_SIZES,
     _open_pdf,
     SkipFile,
     MAX_DPI,
@@ -51,7 +56,9 @@ from conversions import (
 PDF_TO_IMAGES = "PDF to images"
 IMAGES_TO_PDF = "Images to PDF"
 CAD_EXPORT = "CAD export"
+OFFICE = "Office to PDF"
 ORGANIZE_PDF = "Organize PDF"
+COMPRESS = "Compress PDF"
 MERGE_PDFS = "Merge into one PDF"
 EDIT_COPIES = "One PDF per file"
 SPLIT_PDFS = "Split each PDF"
@@ -59,6 +66,7 @@ PDF_PASSWORDS = "PDF passwords"
 ADD_PASSWORD = "Add password"
 REMOVE_PASSWORD = "Remove password"
 SINGLE_PDF = "Single PDF"
+SIZE_FROM_DPI = "From DPI"
 SEPARATE_PDFS = "One PDF per image"
 SETTINGS_FILES = {
     PDF_TO_IMAGES: "pdf-to-images.json",
@@ -75,7 +83,8 @@ class ConverterTab(ttk.Frame):
         self.settings_path = config_dir / SETTINGS_FILES[mode] if mode in SETTINGS_FILES else None
         self.formats = tuple(CAD_OUTPUT_SUFFIXES) if mode == CAD_EXPORT else ("PNG", "JPEG")
         self.extensions = {PDF_TO_IMAGES: PDF_EXTENSIONS, IMAGES_TO_PDF: IMAGE_EXTENSIONS,
-                           CAD_EXPORT: CAD_EXTENSIONS, PDF_PASSWORDS: PDF_EXTENSIONS, ORGANIZE_PDF: PDF_EXTENSIONS}[mode]
+                           OFFICE: OFFICE_TYPES, CAD_EXPORT: CAD_EXTENSIONS, PDF_PASSWORDS: PDF_EXTENSIONS, ORGANIZE_PDF: PDF_EXTENSIONS,
+                           COMPRESS: PDF_EXTENSIONS}[mode]
         self.files = {}
         self.page_plans = {}
         self.output_parent = None
@@ -146,6 +155,34 @@ class ConverterTab(ttk.Frame):
             return
         if self.mode == PDF_PASSWORDS:
             self._build_password_options(self.image_options)
+            return
+        if self.mode == COMPRESS:
+            self.settings.configure(text="Compression")
+            self.target_mb = tk.StringVar()
+            self.scope = tk.StringVar(value="Each PDF")
+            self.try_stronger = tk.BooleanVar(value=True)
+            self.stop_analysis = threading.Event()
+            row = self.image_options
+            ttk.Label(row, text="Target (optional)").grid(row=0, column=0, sticky="w")
+            target = ttk.Entry(row, textvariable=self.target_mb, width=8)
+            target.grid(row=0, column=1, padx=(8, 4))
+            ttk.Label(row, text="MB").grid(row=0, column=2)
+            self.scope_box = ttk.Combobox(row, textvariable=self.scope, width=17, state="readonly",
+                                          values=("Each PDF", "All PDFs together"))
+            self.scope_box.grid(row=0, column=3, padx=(8, 14))
+            self.stronger_box = ttk.Checkbutton(row, text="Compare stronger if needed", variable=self.try_stronger)
+            self.stronger_box.grid(row=0, column=4)
+            self.settings_controls.extend((target, self.stronger_box))
+            self.budget_hint = tk.StringVar()
+            ttk.Label(row, textvariable=self.budget_hint).grid(row=1, column=0, columnspan=5, sticky="w", pady=(6, 0))
+            self.target_mb.trace_add("write", self._compression_hint)
+            self.scope.trace_add("write", self._compression_hint)
+            return
+        if self.mode == OFFICE:
+            self.settings.configure(text="Office to PDF")
+            ttk.Label(self.image_options, text="Save one PDF per Word, Excel, PowerPoint or OpenDocument file.").grid(sticky="w")
+            ttk.Label(self.image_options, text="For Excel, set the print area first. Check page breaks before sharing.").grid(
+                sticky="w", pady=(6, 0))
             return
         self._build_image_options(self.image_options)
         if self.mode == CAD_EXPORT:
@@ -253,11 +290,30 @@ class ConverterTab(ttk.Frame):
         self.quality_box = ttk.Spinbox(settings, from_=1, to=100, textvariable=self.quality, width=6)
         self.quality_box.grid(row=0, column=column + 3)
 
-        if self.mode != CAD_EXPORT:
+        if self.mode == PDF_TO_IMAGES:
+            pages = ttk.Frame(settings)
+            pages.grid(row=1, column=0, columnspan=6, sticky="w", pady=(6, 0))
+            self.page_mode = tk.StringVar(value="All pages")
+            self.page_range = tk.StringVar()
+            for label in ("All pages", "Pages"):
+                radio = ttk.Radiobutton(pages, text=label, variable=self.page_mode, value=label,
+                                        command=self._refresh_controls)
+                radio.pack(side="left", padx=(0, 6))
+                self.settings_controls.append(radio)
+            self.range_entry = ttk.Entry(pages, textvariable=self.page_range, width=19)
+            self.range_entry.pack(side="left")
+            ttk.Label(pages, text="e.g. 1-3, 7   (applies to each PDF)").pack(side="left", padx=(8, 0))
+        elif self.mode == IMAGES_TO_PDF:
+            layout = ttk.Frame(settings)
+            layout.grid(row=1, column=0, columnspan=6, sticky="w", pady=(6, 0))
+            ttk.Label(layout, text="Page size").pack(side="left", padx=(0, 5))
+            self.page_size = tk.StringVar(value=SIZE_FROM_DPI)
+            self.size_box = ttk.Combobox(layout, textvariable=self.page_size, width=11, state="readonly",
+                                         values=(SIZE_FROM_DPI, *SHEET_SIZES))
+            self.size_box.pack(side="left", padx=(0, 12))
+            self.size_box.bind("<<ComboboxSelected>>", lambda _event: self._refresh_controls())
             self.settings_hint = tk.StringVar()
-            ttk.Label(settings, textvariable=self.settings_hint).grid(
-                row=1, column=0, columnspan=column + 4, sticky="w", pady=(6, 0)
-            )
+            ttk.Label(layout, textvariable=self.settings_hint).pack(side="left")
 
     def _build_drawing_options(self, settings):
         self.paper = tk.StringVar(value="A4")
@@ -308,7 +364,10 @@ class ConverterTab(ttk.Frame):
                 self.settings_hint.set("Choose one new password for the selected PDFs when you start.")
             else:
                 self.settings_hint.set("Enter each PDF’s current password when prompted.")
-        else:
+        elif self.mode == COMPRESS:
+            self.scope_box.configure(state="disabled" if self.running else "readonly")
+            self._compression_hint()
+        elif self.mode != OFFICE:
             self._refresh_image_controls()
 
         if self.footer is not None and self.footer.panel is self:
@@ -317,28 +376,44 @@ class ConverterTab(ttk.Frame):
             count = len(self.files)
             self.status.set(f"{count} {'file' if count == 1 else 'files'} queued" if count else "")
 
+    def _compression_hint(self, *_):
+        target = self.target_mb.get().strip()
+        self.stronger_box.state(["!disabled" if target and not self.running else "disabled"])
+        if not target:
+            hint = "No target. Try balanced compression on each PDF separately."
+        elif self.scope.get() == "Each PDF":
+            hint = f"Up to {target[:12]} MB per PDF. Files already within the limit stay unchanged."
+        else:
+            hint = f"Up to {target[:12]} MB for all files combined. Review batches if they don’t fit."
+        self.budget_hint.set(hint)
+
     def _refresh_image_controls(self):
         image_format = self.image_format.get()
         uses_jpeg = self.mode == IMAGES_TO_PDF or image_format == "JPEG"
-        self.dpi_box.state(["!disabled" if image_format != "PDF" and not self.running else "disabled"])
+        fixed_size = self.mode == IMAGES_TO_PDF and self.page_size.get() != SIZE_FROM_DPI
+        use_dpi = image_format != "PDF" and not fixed_size and not self.running
+        self.dpi_box.state(["!disabled" if use_dpi else "disabled"])
         self.quality_box.state(["!disabled" if uses_jpeg and not self.running else "disabled"])
         if self.mode == IMAGES_TO_PDF:
             self.output_box.configure(state="disabled" if self.running else "readonly")
-            self.settings_hint.set("Page DPI sets the printed page size. JPEG quality controls file size.")
+            self.size_box.configure(state="disabled" if self.running else "readonly")
+            self.settings_hint.set("Fit without cropping. Keep all pixels." if fixed_size
+                                   else "Page DPI sets the printed size of each image.")
         else:
             self.format_box.configure(state="disabled" if self.running else "readonly")
 
         if self.mode == PDF_TO_IMAGES:
-            self.settings_hint.set(
-                "Higher quality makes larger JPEG files." if uses_jpeg else "PNG uses lossless compression."
-            )
+            enabled = self.page_mode.get() == "Pages" and not self.running
+            self.range_entry.state(["!disabled" if enabled else "disabled"])
 
     def _choose_files(self):
         filetypes = {
             PDF_TO_IMAGES: ("PDF files", "*.pdf"),
             PDF_PASSWORDS: ("PDF files", "*.pdf"),
             ORGANIZE_PDF: ("PDF files", "*.pdf"),
+            COMPRESS: ("PDF files", "*.pdf"),
             IMAGES_TO_PDF: ("Images", ("*.jpg", "*.jpeg", "*.png")),
+            OFFICE: ("Office documents", tuple("*" + ext for ext in sorted(OFFICE_TYPES))),
             CAD_EXPORT: ("CAD drawings", ("*.dwg", "*.dxf")),
         }
         names = filedialog.askopenfilenames(parent=self, title="Add files", filetypes=[filetypes[self.mode], ("All files", "*")])
@@ -354,7 +429,10 @@ class ConverterTab(ttk.Frame):
                 messagebox.showerror("Could not read the folder", str(error), parent=self)
 
     def _add_paths(self, paths):
-        matches = sorted((p for p in paths if p.suffix.lower() in self.extensions and p.is_file()), key=natural_order)
+        supported = (p for p in paths if p.suffix.lower() in self.extensions and p.is_file())
+        if self.mode == OFFICE:
+            supported = filter(is_office_document, supported)
+        matches = sorted(supported, key=natural_order)
         if not matches:
             messagebox.showinfo("No matching files", "The selection contains no supported files.", parent=self)
             return False
@@ -409,8 +487,15 @@ class ConverterTab(ttk.Frame):
         options = {"initialdir": str(self.librecad.parent)} if self.librecad else {}
         path = filedialog.askopenfilename(parent=self, title="Select LibreCAD executable", filetypes=filetypes, **options)
         if path:
-            self.librecad = Path(path).resolve()
+            if not os.access(path, os.X_OK):
+                messagebox.showerror("Cannot run LibreCAD", "Choose an executable file.", parent=self)
+                return
+            self.librecad = Path(path).absolute()
             self.librecad_label.set(str(self.librecad))
+            try:
+                save_librecad(self.librecad)
+            except OSError as error:
+                messagebox.showwarning("LibreCAD path could not be saved", str(error), parent=self)
 
     def _reset_output(self):
         self.output_parent = None
@@ -418,6 +503,11 @@ class ConverterTab(ttk.Frame):
         self._refresh_controls()
 
     def _start(self):
+        if self.running:
+            if self.mode == COMPRESS:
+                self.stop_analysis.set()
+                self.status.set("Stopping analysis…")
+            return
         files = [self.files[key] for key in self.file_list.get_children()]
         parent = self.output_parent or files[0].parent
         try:
@@ -438,6 +528,15 @@ class ConverterTab(ttk.Frame):
         self.after(80, self._poll)
 
     def _conversion_job(self, files, parent):
+        if self.mode == COMPRESS:
+            self.stop_analysis.clear()
+            return partial(compress_pdfs, files, parent, target_bytes(self.target_mb.get()),
+                           self.try_stronger.get(), self.stop_analysis, per_file=self.scope.get() == "Each PDF")
+        if self.mode == OFFICE:
+            tool = find_office()
+            if not tool:
+                raise ValueError("LibreOffice could not be found. Check your installation.")
+            return partial(convert_office, files, parent, tool)
         if self.mode == ORGANIZE_PDF:
             split_every = None
             if self.pdf_output.get() == SPLIT_PDFS:
@@ -460,7 +559,10 @@ class ConverterTab(ttk.Frame):
         image_format = self.image_format.get()
         saved = load_settings(self.settings_path, formats=self.formats)
         dpi, quality = saved.dpi, saved.quality
-        if image_format != "PDF":
+        paper = self.page_size.get() if self.mode == IMAGES_TO_PDF else None
+        if paper == SIZE_FROM_DPI:
+            paper = None
+        if image_format != "PDF" and paper is None:
             try:
                 dpi = int(self.dpi.get())
                 if not MIN_DPI <= dpi <= MAX_DPI:
@@ -480,10 +582,14 @@ class ConverterTab(ttk.Frame):
         if self.mode == CAD_EXPORT:
             job = self._drawing_job(files, parent, settings)
         elif self.mode == PDF_TO_IMAGES:
-            job = partial(render_pdfs, files, parent, dpi, image_format, quality, prompt=self._request_password)
+            pages = self.page_range.get().strip() if self.page_mode.get() == "Pages" else None
+            if pages == "":
+                raise ValueError("Enter pages or ranges, for example 1-3, 7.")
+            job = partial(render_pdfs, files, parent, dpi, image_format, quality,
+                          prompt=self._request_password, page_range=pages)
         else:
             convert_images = merge_images if self.image_output.get() == SINGLE_PDF else separate_image_pdfs
-            job = partial(convert_images, files, parent, dpi, quality)
+            job = partial(convert_images, files, parent, dpi, quality, paper=paper)
 
         try:
             save_settings(self.settings_path, settings)
@@ -524,6 +630,18 @@ class ConverterTab(ttk.Frame):
                 event = self.events.get_nowait()
                 if isinstance(event, str):
                     self.status.set(event)
+                elif isinstance(event, Proposal):
+                    self.footer.progress.stop()
+                    choice = None
+                    try:
+                        if not self.stop_analysis.is_set():
+                            choice = CompressionReview(self, event).result
+                    except Exception as error:
+                        messagebox.showerror("Could not display results", str(error), parent=self)
+                    finally:
+                        event.reply.put(choice)
+                    self.footer.convert.state(["disabled"])
+                    self.footer.progress.start(12)
                 elif isinstance(event, PasswordRequest):
                     answer_request(self, event)
                 else:
@@ -538,7 +656,7 @@ class ConverterTab(ttk.Frame):
         self.footer.progress.stop()
         self.footer.progress.configure(mode="determinate", value=0)
         if isinstance(event, ConversionResult):
-            self.result = event
+            self.result = None if event.cancelled and self.mode == COMPRESS else event
             written = event.files_written
             if written:
                 self.footer.progress.configure(value=100)
@@ -630,10 +748,12 @@ class ConversionFooter(ttk.Frame):
         action = "Save PDFs" if panel.mode == ORGANIZE_PDF else "Convert"
         if panel.mode == PDF_PASSWORDS:
             action = "Protect" if panel.password_action.get() == ADD_PASSWORD else "Unlock"
+        if panel.mode == COMPRESS:
+            action = "Cancel" if panel.running else "Analyze"
         self.convert.configure(text=action)
         self.browse.state(["disabled" if panel.running else "!disabled"])
         self.reset_output.state(["!disabled" if panel.output_parent and not panel.running else "disabled"])
-        self.convert.state(["!disabled" if panel.files and not panel.running else "disabled"])
+        self.convert.state(["!disabled" if panel.files and (not panel.running or panel.mode == COMPRESS) else "disabled"])
         self.open_output.state(["!disabled" if panel.result else "disabled"])
         self.show_errors.state(["!disabled" if panel.result and panel.result.errors else "disabled"])
 
@@ -664,7 +784,7 @@ def create_window(config_dir=None):
     set_window_icon(root)
     root.theme_switch = theme_switch(header, config_dir / "theme.json")
     root.theme_switch.pack(side="right", padx=(0, 12))
-    addons = ttk.Button(header, text="Add-ons", command=lambda: show_addons(root, activate_cad))
+    addons = ttk.Button(header, text="Add-ons", command=lambda: show_addons(root, lambda: activate_tab(CAD_EXPORT), toggle_office))
     addons.pack(side="right", padx=(0, 14))
     tabs = ttk.Notebook(content)
     tabs.pack(fill="both", expand=True)
@@ -675,21 +795,31 @@ def create_window(config_dir=None):
             if tab != str(active):
                 tabs.tab(tab, state="disabled" if busy else "normal")
 
-    def activate_cad():
-        for panel in panels:
-            if panel.mode == CAD_EXPORT:
-                if not panel.librecad or not panel.librecad.is_file():
-                    panel.librecad = find_librecad()
-                    if panel.librecad:
-                        panel.librecad_label.set(str(panel.librecad))
-                tabs.select(panel)
-                return
-        panel = ConverterTab(tabs, CAD_EXPORT, set_busy, config_dir)
-        panel.footer = footer
-        panels.append(panel)
-        tabs.add(panel, text=CAD_EXPORT, padding=4)
-        align_settings()
+    def activate_tab(mode):
+        panel = next((item for item in panels if item.mode == mode), None)
+        if panel is None:
+            panel = ConverterTab(tabs, mode, set_busy, config_dir)
+            panel.footer = footer
+            panels.append(panel)
+            tabs.add(panel, text=mode, padding=4)
+            align_settings()
+        elif mode == CAD_EXPORT and (not panel.librecad or not panel.librecad.is_file()):
+            panel.librecad = find_librecad()
+            if panel.librecad:
+                panel.librecad_label.set(str(panel.librecad))
         tabs.select(panel)
+
+    def toggle_office(enabled):
+        if enabled:
+            activate_tab(OFFICE)
+            return
+        for panel in panels:
+            if panel.mode == OFFICE:
+                tabs.forget(panel)
+                panels.remove(panel)
+                panel.destroy()
+                align_settings()
+                break
 
     def close_window():
         if root.grab_current() is not None:
@@ -702,7 +832,9 @@ def create_window(config_dir=None):
 
     footer = ConversionFooter(content, close_window)
     footer.pack(side="bottom", fill="x", before=tabs)
-    modes = [PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF]
+    modes = [PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF, COMPRESS]
+    if office_enabled() and find_office():
+        modes.append(OFFICE)
     if cad_available():
         modes.append(CAD_EXPORT)
     panels = [
@@ -719,11 +851,11 @@ def create_window(config_dir=None):
         root.update_idletasks()
         settings_height = max(panel.settings.winfo_reqheight() for panel in panels)
         # Match the first two label/field pairs using the current font and display scale.
-        image_panels = [panel for panel in panels if panel.mode not in (PDF_PASSWORDS, ORGANIZE_PDF)]
+        image_panels = [panel for panel in panels if panel.mode in (PDF_TO_IMAGES, IMAGES_TO_PDF, CAD_EXPORT)]
         widths = [max(panel.image_options.grid_bbox(col, 0)[2] for panel in image_panels) for col in range(3)]
         for panel in panels:
             panel.rowconfigure(2, minsize=settings_height + 12)
-            if panel.mode in (PDF_PASSWORDS, ORGANIZE_PDF):
+            if panel not in image_panels:
                 continue
             for col, width in enumerate(widths):
                 panel.image_options.columnconfigure(col, minsize=width)

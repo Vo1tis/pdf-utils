@@ -10,6 +10,21 @@ from cad_conversion import convert_drawings, find_dwg2dxf, find_librecad
 
 
 class CadConversionTest(unittest.TestCase):
+    def test_saved_choice_and_missing_executable(self):
+        from converter_settings import save_librecad
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        chosen = root / "custom LibreCAD.exe"
+        chosen.touch(mode=0o755)
+        fallback = root / "other.exe"
+        with patch("converter_settings.settings_directory", return_value=root), patch(
+            "cad_conversion.shutil.which", return_value=str(fallback)
+        ):
+            save_librecad(chosen)
+            self.assertEqual(find_librecad(), chosen)
+            chosen.unlink()
+            self.assertEqual(find_librecad(), fallback)
+
     def test_windows_install_uses_configured_cad_tools_before_path(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         tools = root / "cad-tools"
@@ -23,6 +38,7 @@ class CadConversionTest(unittest.TestCase):
         (tools / "librecad-path.txt").write_text(str(librecad), encoding="utf-8")
 
         with (
+            patch("cad_conversion.preferred_librecad", return_value=None),
             patch("cad_conversion.sys.platform", "win32"),
             patch("cad_conversion.sys.executable", str(root / "PDF-Utils.exe")),
             patch("cad_conversion.sys.frozen", True, create=True),

@@ -16,6 +16,30 @@ Use the sun and crescent moon beside Voo to switch between light and dark mode. 
 
 For image exports, use DPI to change the resolution. JPEG has a quality setting too. The app remembers your last DPI and JPEG quality for each tab.
 
+## Images to PDF
+
+**From DPI** keeps the original sizing rule. Pick **A4** or **Letter** to fit each image to a sheet without cropping or stretching. Wide images get landscape pages. PDF Utils keeps the full pixel dimensions and centers the image, leaving white space if needed. JPEG quality still controls compression.
+
+## PDF to images
+
+Leave **All pages** selected to export everything, or choose **Pages** and enter a list like `1-3, 7`. The selection applies to every PDF. Page 7 keeps its original number in the filename. If a file is too short, the app lists it under **View errors** and continues with the rest.
+
+## Compress PDF
+
+Leave **Target** blank for balanced compression. For an upload limit of 5 MB per file, enter `5` and keep **Each PDF** selected. A 4 MB PDF stays unchanged even if the whole list adds up to 30 MB. Choose **All PDFs together** only when the entire list shares one limit.
+
+Click **Analyze** to review sizes and zoom in on the previews. If the combined target is too small, **Keep more detail** can group whole files into numbered folders. **Send together** appears when stronger compression gets everything under the limit in one folder. Stronger compression may reduce image resolution. You can turn off the extra comparison to save time.
+
+PDF Utils saves separate copies. Targets count PDF bytes (1 MB = 1,000,000 bytes), before email encoding. Check any files marked over target.
+
+## Office to PDF
+
+Open **Add-ons → Office to PDF** and choose **Enable**. PDF Utils uses [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) on your computer. If it's missing, click **Details** for the download page. On Linux, install Writer, Calc and Impress from your distribution, then reopen Add-ons.
+
+Add files or a folder and click **Convert**. Each document gets its own PDF. You can mix Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx) and OpenDocument (.odt, .ods, .odp) files in the same list.
+
+For spreadsheets, set the print areas and page breaks in the workbook first. Check the exported pages before sharing, especially if you use custom fonts. Fonts and layouts can differ between Microsoft Office and LibreOffice.
+
 ## Organize PDF
 
 Use **Move up** and **Move down** to set the file order. Select a PDF and click **Edit pages** to preview, move, rotate or remove pages. For a shortcut, type `4, 1-3` in **Keep in order**, click **Apply**, then **Done**.
@@ -41,7 +65,7 @@ Drop PDFs into **PDF passwords**. Choose **Add password** and click **Protect** 
 
 **Portable Windows and Linux:** Open **Add-ons**, find **CAD export** and click **Set up...**. PDF Utils lists the missing tools and the download size. Click **Download and install** to allow the download. The CAD tab opens when setup finishes.
 
-PDF Utils uses LibreCAD to plot drawings and LibreDWG to read DWG files. It looks for them first and keeps any new copies in `cad-tools` beside the app, or in your user settings folder if the app folder is read-only. You can convert offline afterwards.
+PDF Utils uses LibreCAD to plot drawings and LibreDWG to read DWG files. It looks for them first and keeps any new copies in `cad-tools` beside the app, or in your user settings folder if the app folder is read-only. You can convert offline afterwards. If you choose LibreCAD with **Browse**, PDF Utils remembers the location and looks for another copy if the file disappears.
 
 **Windows Setup:** You can also tick **Install CAD support** during installation.
 

@@ -56,6 +56,33 @@ def dark_mode_enabled(path: Path) -> bool:
         return False
 
 
+def office_enabled() -> bool:
+    try:
+        return json.loads((settings_directory() / "office.json").read_text(encoding="utf-8")) == "enabled"
+    except (OSError, ValueError):
+        return False
+
+
+def set_office_enabled(enabled: bool) -> None:
+    _write_json(settings_directory() / "office.json", "enabled" if enabled else "disabled")
+
+
+def preferred_librecad() -> Path | None:
+    try:
+        value = json.loads((settings_directory() / "librecad.json").read_text(encoding="utf-8"))
+        if isinstance(value, str):
+            path = Path(value)
+            if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+                return path
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def save_librecad(path: Path) -> None:
+    _write_json(settings_directory() / "librecad.json", str(path))
+
+
 def save_theme(path: Path, dark: bool) -> None:
     _write_json(path, "dark" if dark else "light")
 

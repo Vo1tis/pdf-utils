@@ -81,7 +81,7 @@ class AddonTests(unittest.TestCase):
         from pdf_image_converter import create_window, CAD_EXPORT
 
         sample = Package("LibreCAD", "https://example.org/cad", "0" * 64, 1000000)
-        with patch("pdf_image_converter.cad_available", return_value=False), \
+        with patch("pdf_image_converter.office_enabled", return_value=False), patch("pdf_image_converter.cad_available", return_value=False), \
                 patch("addon_dialog.missing_packages", return_value=[sample]), \
                 patch("addon_dialog.install") as setup:
             app = create_window(self.home)
@@ -102,18 +102,18 @@ class AddonTests(unittest.TestCase):
                 setup.assert_not_called()
                 button("Back").invoke()
                 button("Close").invoke()
-                self.assertEqual(len(tabs.tabs()), 4)
+                self.assertEqual(len(tabs.tabs()), 5)
                 button("Add-ons").invoke()
                 button("Set up...").invoke()
                 button("Download and install").invoke()
                 for _ in range(20):
                     app.update()
-                    if len(tabs.tabs()) == 5:
+                    if len(tabs.tabs()) == 6:
                         break
                     app.after(25)
                 setup.assert_called_once()
                 self.assertEqual(tabs.tab(tabs.select(), "text"), CAD_EXPORT)
-                self.assertEqual(len(tabs.tabs()), 5)
+                self.assertEqual(len(tabs.tabs()), 6)
             finally:
                 app.update_idletasks()
                 app.destroy()

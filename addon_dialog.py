@@ -3,14 +3,18 @@
 import queue
 import sys
 import threading
+import webbrowser
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
+
+from converter_settings import set_office_enabled, office_enabled
+from office_conversion import find_office
 
 from cad_addon import Cancelled, install, missing_packages
 
 
-def show_addons(root, activate):
+def show_addons(root, activate, toggle_office):
     dialog = tk.Toplevel(root)
     dialog.title("Add-ons")
     dialog.resizable(False, False)
@@ -38,6 +42,33 @@ def show_addons(root, activate):
     ttk.Label(listing, text=status).grid(row=2, column=1, rowspan=2, sticky="w", padx=(0, 20))
     button = ttk.Button(listing, text="Set up..." if packages else "Details...", command=select_cad)
     button.grid(row=2, column=2, rowspan=2)
+    def select_office():
+        if not available and not enabled:
+            url = "https://www.libreoffice.org/download/download-libreoffice/"
+            if messagebox.askyesno(
+                "Office to PDF", "PDF Utils uses LibreOffice on this computer. Install Writer, Calc and Impress, "
+                "then reopen Add-ons.\n\nOpen the LibreOffice download page?", parent=dialog
+            ):
+                if not webbrowser.open(url):
+                    messagebox.showinfo("LibreOffice download", url, parent=dialog)
+            return
+        try:
+            set_office_enabled(not enabled)
+        except OSError as error:
+            messagebox.showwarning("Could not save add-on settings", str(error), parent=dialog)
+            return
+        dialog.destroy()
+        toggle_office(not enabled)
+
+    available = find_office()
+    enabled = office_enabled()
+    ttk.Separator(listing).grid(row=4, column=0, columnspan=3, sticky="ew", pady=10)
+    ttk.Label(listing, text="Office to PDF", font=("TkDefaultFont", 10, "bold")).grid(row=5, column=0, sticky="w")
+    ttk.Label(listing, text="Word, Excel and PowerPoint via LibreOffice").grid(row=6, column=0, sticky="w", padx=(0, 20))
+    state = "Enabled" if enabled and available else "Available" if available else "Needs LibreOffice"
+    ttk.Label(listing, text=state).grid(row=5, column=1, rowspan=2, sticky="w", padx=(0, 20))
+    action = "Disable" if enabled else "Enable" if available else "Details…"
+    ttk.Button(listing, text=action, command=select_office).grid(row=5, column=2, rowspan=2)
     ttk.Separator(catalog).pack(fill="x", pady=(14, 12))
     ttk.Button(catalog, text="Close", command=dialog.destroy).pack(anchor="e")
     dialog.bind("<Escape>", lambda event: dialog.destroy())

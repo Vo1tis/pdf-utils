@@ -49,15 +49,15 @@ class AppearanceTests(unittest.TestCase):
     def test_core_tabs_work_without_cad(self):
         from tkinter import ttk
         from unittest.mock import patch
-        from pdf_image_converter import create_window, PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF
+        from pdf_image_converter import create_window, PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF, COMPRESS
 
-        with patch("pdf_image_converter.cad_available", return_value=False):
+        with patch("pdf_image_converter.cad_available", return_value=False), patch("pdf_image_converter.office_enabled", return_value=False):
             app = create_window(self.directory)
         try:
             app.update()
             tabs = next(w for w in app.winfo_children()[0].winfo_children() if isinstance(w, ttk.Notebook))
             self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()],
-                             [PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF])
+                             [PDF_TO_IMAGES, IMAGES_TO_PDF, PDF_PASSWORDS, ORGANIZE_PDF, COMPRESS])
             for tab in tabs.tabs():
                 tabs.select(tab)
                 app.update()
@@ -72,13 +72,16 @@ class AppearanceTests(unittest.TestCase):
 
         from pdf_image_converter import create_window
 
-        app = create_window(self.directory)
+        with patch("pdf_image_converter.office_enabled", return_value=False), patch(
+            "pdf_image_converter.find_office", return_value=Path("libreoffice")
+        ):
+            app = create_window(self.directory)
         try:
             app.update()
             tabs = next(widget for widget in app.winfo_children()[0].winfo_children() if isinstance(widget, ttk.Notebook))
             panels = [app.nametowidget(item) for item in tabs.tabs()]
             self.assertEqual([panel.mode for panel in panels],
-                             ["PDF to images", "Images to PDF", "PDF passwords", "Organize PDF", "CAD export"])
+                             ["PDF to images", "Images to PDF", "PDF passwords", "Organize PDF", "Compress PDF", "CAD export"])
             self.assertFalse(app.theme_switch.instate(["selected"]))
             panels[0].dpi.set("177")
             style = ttk.Style(app)
@@ -112,7 +115,10 @@ class AppearanceTests(unittest.TestCase):
 
         from pdf_image_converter import create_window
 
-        app = create_window(self.directory)
+        with patch("pdf_image_converter.office_enabled", return_value=True), patch(
+            "pdf_image_converter.find_office", return_value=Path("libreoffice")
+        ):
+            app = create_window(self.directory)
         try:
             app.update()
             tabs = next(w for w in app.winfo_children()[0].winfo_children() if isinstance(w, ttk.Notebook))
@@ -135,7 +141,7 @@ class AppearanceTests(unittest.TestCase):
                     self.assertEqual(footer.reset_output.instate(["disabled"]), panel is not panels[0])
                     controls = (panel.file_list, panel.settings, footer.destination, footer.progress,
                                 footer.convert, footer.close)
-                    if panel.mode not in ("PDF passwords", "Organize PDF"):
+                    if panel.mode in ("PDF to images", "Images to PDF", "CAD export"):
                         fields = (panel.dpi_box.winfo_rootx(), panel.dpi_box.winfo_rooty(),
                                   panel.quality_box.winfo_rootx(), panel.quality_box.winfo_rooty())
                         if panel is panels[0]:

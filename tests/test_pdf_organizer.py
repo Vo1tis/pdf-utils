@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 import pikepdf
 
-from conversions import CancelBatch
+from conversions import CancelBatch, render_pdfs
 from pdf_organizer import Page, PagePlan, organize_pdfs, parse_pages
 
 
@@ -103,6 +103,15 @@ class OrganizeTests(unittest.TestCase):
         self.assertEqual(list(output.folder.iterdir()), [])
         self.assertEqual(self.a.read_bytes(), self.original)
 
+    def test_image_selection_keeps_source_numbers_and_checks_each_file(self):
+        result = render_pdfs([self.b, self.a], self.home, 72, "PNG", 85, lambda _: None,
+                             page_range="4, 1-2")
+        self.assertEqual(result.files_written, 3)
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn(self.b.name, result.errors[0])
+        self.assertEqual(sorted(f.name for f in result.folder.rglob("*.png")),
+                         ["page_001.png", "page_002.png", "page_004.png"])
+
     def test_ranges(self):
         self.assertEqual(parse_pages("4, 1-3, 7-5", 7), [4, 1, 2, 3, 7, 6, 5])
         for bad in ("", "0", "1-9", "2,2", "1-2,2-3", "4-", "3,,4", "x", "999999999-1"):
@@ -133,11 +142,21 @@ class OrganizeTests(unittest.TestCase):
                     checks.append(hasattr(dialog, "photo") and dialog.table.focus() == "1")
                     dialog.ranges.insert(0, "4,1-3")
                     dialog._apply_range()
+                    buttons = {w.cget("text"): w for w in dialog.table.master.master.winfo_children()
+                               for w in w.winfo_children() if isinstance(w, ttk.Button)}
+                    buttons["Odd pages"].invoke()
+                    self.assertEqual(dialog.table.selection(), ("4", "2"))
+                    buttons["Even pages"].invoke()
+                    self.assertEqual(dialog.table.selection(), ("1", "3"))
+                    buttons["Select all"].invoke()
+                    self.assertEqual(dialog.table.selection(), ("4", "1", "2", "3"))
                     dialog.table.selection_set("1", "2")
                     dialog._move(-1)
                     dialog._rotate(-90)
                     dialog.table.selection_set("4")
                     dialog._remove()
+                    buttons["Even pages"].invoke()
+                    self.assertEqual(dialog.table.selection(), ("2",))
                     dialog.ok()
                 finally:
                     if dialog.winfo_exists():

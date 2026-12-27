@@ -167,6 +167,27 @@ def change_pdf_passwords(
     return result
 
 
+def parse_pages(text: str, count: int) -> list[int]:
+    """Accept individual numbers and ascending/descending inclusive ranges."""
+    result = []
+    used = set()
+    for part in text.split(","):
+        match = re.fullmatch(r"\s*([0-9]+)(?:\s*[-–]\s*([0-9]+))?\s*", part)
+        if not match:
+            raise ValueError("Enter pages or ranges, for example 3, 1-2, 6-4.")
+        first = int(match[1])
+        last = int(match[2] or first)
+        if not (1 <= first <= count and 1 <= last <= count):
+            raise ValueError(f"Page numbers must be between 1 and {count}.")
+        step = 1 if first <= last else -1
+        for number in range(first, last + step, step):
+            if number in used:
+                raise ValueError(f"Page {number} appears more than once.")
+            used.add(number)
+            result.append(number)
+    return result
+
+
 def render_pdfs(
     files: Sequence[Path],
     output_parent: Path,
@@ -176,6 +197,7 @@ def render_pdfs(
     progress: Progress,
     *,
     prompt: PasswordPrompt | None = None,
+    page_range: str | None = None,
 ) -> ConversionResult:
     result = ConversionResult(new_output_folder(output_parent), 0, [])
     suffix = ".jpg" if image_format == "JPEG" else ".png"
@@ -189,19 +211,21 @@ def render_pdfs(
                 if not page_count:
                     raise ValueError("The PDF has no pages.")
 
+                selected = range(1, page_count + 1) if page_range is None else parse_pages(page_range, page_count)
+
                 # Publish a PDF's folder only after all of its pages have rendered.
                 with TemporaryDirectory(dir=result.folder) as temp:
                     pages = Path(temp) / "pages"
                     pages.mkdir()
                     name = f"{index:02d} - {source.stem[:100].rstrip(' .')}"
                     digits = max(3, len(str(page_count)))
-                    for number in range(1, page_count + 1):
+                    for number in selected:
                         progress(f"PDF {index}/{len(files)} · {source.name} · page {number}/{page_count}")
                         with closing(document[number - 1]) as page:
                             target = pages / f"page_{number:0{digits}d}{suffix}"
                             save_pdf_page_image(page, target, dpi, image_format, quality, page_number=number)
                     pages.rename(result.folder / name)
-                result.files_written += page_count
+                result.files_written += len(selected)
         except SkipFile:
             result.skipped += 1
         except CancelBatch:
@@ -213,7 +237,33 @@ def render_pdfs(
     return result
 
 
-def _write_image_pdf(source, target, dpi, quality):
+# PDF dimensions are in points (72 per inch). Keep the image at its native pixel count.
+SHEET_SIZES = {"A4": (210 * 72 / 25.4, 297 * 72 / 25.4), "Letter": (612, 792)}
+
+
+def _fit_image(rgb, target, paper, quality):
+    width, height = SHEET_SIZES[paper]
+    if rgb.width > rgb.height:
+        width, height = height, width
+    scale = min(width / rgb.width, height / rgb.height)
+    w, h = rgb.width * scale, rgb.height * scale
+    x, y = (width - w) / 2, (height - h) / 2
+
+    with pikepdf.new() as pdf, io.BytesIO() as data:
+        rgb.save(data, format="JPEG", quality=quality, optimize=True)
+        page = pdf.add_blank_page(page_size=(width, height))
+        image = pdf.make_stream(data.getvalue())
+        image.update(pikepdf.Dictionary(
+            Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image, Width=rgb.width, Height=rgb.height,
+            ColorSpace=pikepdf.Name.DeviceRGB, BitsPerComponent=8, Filter=pikepdf.Name.DCTDecode,
+        ))
+        page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Photo=image))
+        placement = f"q {w:.8f} 0 0 {h:.8f} {x:.8f} {y:.8f} cm /Photo Do Q"
+        page.Contents = pdf.make_stream(placement.encode("ascii"))
+        pdf.save(target)
+
+
+def _write_image_pdf(source, target, dpi, quality, paper):
     with Image.open(source) as original, ImageOps.exif_transpose(original) as oriented:
         if oriented.has_transparency_data:
             with oriented.convert("RGBA") as rgba, rgba.getchannel("A") as alpha:
@@ -222,11 +272,15 @@ def _write_image_pdf(source, target, dpi, quality):
         else:
             rgb = oriented.convert("RGB")
         with rgb:
-            rgb.save(target, format="PDF", dpi=(dpi, dpi), quality=quality, optimize=True)
+            if paper is None:
+                rgb.save(target, format="PDF", dpi=(dpi, dpi), quality=quality, optimize=True)
+            else:
+                _fit_image(rgb, target, paper, quality)
 
 
 def separate_image_pdfs(
-    files: Sequence[Path], output_parent: Path, dpi: int, quality: int, progress: Progress
+    files: Sequence[Path], output_parent: Path, dpi: int, quality: int, progress: Progress,
+    *, paper: str | None = None,
 ) -> ConversionResult:
     result = ConversionResult(new_output_folder(output_parent), 0, [])
     used_names = set()
@@ -241,7 +295,7 @@ def separate_image_pdfs(
                 name = f"{stem} ({index}).pdf"
                 index += 1
             try:
-                _write_image_pdf(source, staging, dpi, quality)
+                _write_image_pdf(source, staging, dpi, quality, paper)
                 staging.rename(result.folder / name)
                 used_names.add(name.casefold())
                 result.files_written += 1
@@ -251,7 +305,8 @@ def separate_image_pdfs(
 
 
 def merge_images(
-    files: Sequence[Path], output_parent: Path, dpi: int, quality: int, progress: Progress
+    files: Sequence[Path], output_parent: Path, dpi: int, quality: int, progress: Progress,
+    *, paper: str | None = None,
 ) -> ConversionResult:
     result = ConversionResult(new_output_folder(output_parent), 0, [])
     with closing(pdfium.PdfDocument.new()) as document:
@@ -260,7 +315,7 @@ def merge_images(
             try:
                 # Encode one image at a time so the decoded batch never sits in memory.
                 with io.BytesIO() as encoded:
-                    _write_image_pdf(source, encoded, dpi, quality)
+                    _write_image_pdf(source, encoded, dpi, quality, paper)
                     encoded.seek(0)
                     with closing(pdfium.PdfDocument(encoded)) as page_document:
                         document.import_pages(page_document)

@@ -1,13 +1,12 @@
 """Assemble original PDF pages in the requested order without rasterizing them."""
 
-import re
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 import pikepdf
 
-from conversions import CancelBatch, ConversionResult, SkipFile, _open_pdf, new_output_folder
+from conversions import CancelBatch, ConversionResult, SkipFile, _open_pdf, new_output_folder, parse_pages
 
 
 @dataclass(frozen=True)
@@ -20,27 +19,6 @@ class Page:
 class PagePlan:
     count: int
     pages: tuple[Page, ...]
-
-
-def parse_pages(text: str, count: int) -> list[int]:
-    """Accept individual numbers and ascending/descending inclusive ranges."""
-    result = []
-    used = set()
-    for part in text.split(","):
-        match = re.fullmatch(r"\s*([0-9]+)(?:\s*[-–]\s*([0-9]+))?\s*", part)
-        if not match:
-            raise ValueError("Enter pages or ranges, for example 3, 1-2, 6-4.")
-        first = int(match[1])
-        last = int(match[2] or first)
-        if not (1 <= first <= count and 1 <= last <= count):
-            raise ValueError(f"Page numbers must be between 1 and {count}.")
-        step = 1 if first <= last else -1
-        for number in range(first, last + step, step):
-            if number in used:
-                raise ValueError(f"Page {number} appears more than once.")
-            used.add(number)
-            result.append(number)
-    return result
 
 
 def _append(target, document, pages):
