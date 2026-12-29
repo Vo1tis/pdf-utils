@@ -34,7 +34,9 @@ PDF Utils saves separate copies. Targets count PDF bytes (1 MB = 1,000,000 bytes
 
 ## Office to PDF
 
-Open **Add-ons → Office to PDF** and choose **Enable**. PDF Utils uses [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) on your computer. If it's missing, click **Details** for the download page. On Linux, install Writer, Calc and Impress from your distribution, then reopen Add-ons.
+Open **Add-ons → Office to PDF**. Click **Enable** if you already have LibreOffice. Otherwise, click **Set up…**. PDF Utils shows the download size and asks before getting a private copy. Microsoft Office alone can’t run the converter.
+
+Windows x64 and Linux x64 can download LibreOffice directly. Allow about 2.5 GB of free space. On a minimal Linux system, Setup lists any missing desktop libraries first. You can also install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) normally, then click **Check again**.
 
 Add files or a folder and click **Convert**. Each document gets its own PDF. You can mix Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx) and OpenDocument (.odt, .ods, .odp) files in the same list.
 
@@ -42,9 +44,9 @@ For spreadsheets, set the print areas and page breaks in the workbook first. Che
 
 ## Organize PDF
 
-Use **Move up** and **Move down** to set the file order. Select a PDF and click **Edit pages** to preview, move, rotate or remove pages. For a shortcut, type `4, 1-3` in **Keep in order**, click **Apply**, then **Done**.
+The Pages column counts your PDFs while you work. Locked files are listed separately in the total. Use **Move up** and **Move down** to set file order. Double-click a PDF to edit it. Ctrl-click or Shift-click rows, then **Keep selected** to keep just those pages in their current order. You can also enter original page numbers like `4, 1-3`, click **Apply range**, then **Done**.
 
-- **Merge into one PDF** combines the edited files in list order.
+- **Merge into one PDF** combines the edited files in list order. Under **More options**, you can add the source filename to each page. Check the bottom margin first, since the footer can cover existing content.
 - **One PDF per file** saves your edits separately.
 - **Split each PDF** starts a new file every N pages. Choose 1 to get a PDF per page.
 
@@ -61,9 +63,27 @@ Drop PDFs into **PDF passwords**. Choose **Add password** and click **Protect** 
 - **Portable Windows ZIP:** Extract it and open `PDF-Utils.exe`. If Windows asks for a runtime, install the [Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/). The installer takes care of this for you.
 - **Ubuntu 24.04:** If the app is missing system libraries, run `sudo apt install libtcl8.6 libtk8.6 libstdc++6 libxcursor1`.
 
+## Add-ons
+
+**Enable** shows a tool and **Disable** hides it while keeping its dependencies available. **Set up…** lists what you need first. The downloads starting with `Addon-CAD-` are for automatic setup. Download the Windows installer, Windows portable ZIP or Linux archive to run PDF Utils.
+
+You can set up two add-ons at once and keep working on your PDFs. Each one has its own progress bar and Cancel button at the top of the window. Open Add-ons again to start the second one.
+
+Windows Setup has separate, unchecked boxes for CAD, Office and OCR. Office and OCR finish setup in the app on first launch. Portable and Linux users can open **Add-ons** at any time.
+
+When removing the Windows app, you can separately choose whether to remove its recorded private tools. Tools you already had, files you changed and shared system runtimes stay in place. Earlier versions didn’t record every download, so their untracked files can remain.
+
+## Searchable PDF (Experimental)
+
+OCR can misread faint or small print. Check names and numbers against the original scan.
+
+Open **Add-ons → Searchable PDF (Experimental) → Set up…**. Select English, modern Greek or both. Add orientation data if you want to turn scans upright. On Linux, PDF Utils looks for Tesseract 5 and guides you to your distribution’s package manager if it’s missing. On Windows x64, it can unpack a private engine. Once set up, recognition runs locally and offline.
+
+Add your scanned PDFs and choose **Make searchable**. Each input gets a new searchable copy. Pages with existing text are skipped unless you choose the short header/footer option. Use **Review pages** to check uncertain results. Proofread small or faint text, especially names and numbers. Use plain scans without forms, signatures or password protection. Cancel keeps completed copies and removes the unfinished one.
+
 ## Optional CAD export
 
-**Portable Windows and Linux:** Open **Add-ons**, find **CAD export** and click **Set up...**. PDF Utils lists the missing tools and the download size. Click **Download and install** to allow the download. The CAD tab opens when setup finishes.
+**Portable Windows and Linux:** Open **Add-ons**, find **CAD export** and click **Set up...**. PDF Utils lists the missing tools and the download size. Click **Download and install** to allow the download. The CAD tab appears when setup finishes.
 
 PDF Utils uses LibreCAD to plot drawings and LibreDWG to read DWG files. It looks for them first and keeps any new copies in `cad-tools` beside the app, or in your user settings folder if the app folder is read-only. You can convert offline afterwards. If you choose LibreCAD with **Browse**, PDF Utils remembers the location and looks for another copy if the file disappears.
 

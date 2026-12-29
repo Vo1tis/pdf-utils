@@ -46,15 +46,52 @@ def apply_palette(root, dark):
                     selectbackground=selected, selectforeground=highlighted,
                     troughcolor=field, arrowcolor=text, focuscolor=accent)
     style.map(".", foreground=[("disabled", muted)], arrowcolor=[("disabled", muted)])
+    style.configure("TLabel", foreground=text, background=background)
+    style.configure("TLabelframe", bordercolor=border, lightcolor=background, darkcolor=border)
     style.configure("TLabelframe.Label", foreground=text, background=background)
-    style.configure("TNotebook.Tab", padding=(9, 4))
-    style.map("TNotebook.Tab", background=[("selected", background), ("active", hover), ("!selected", field)],
+    style.configure("Subtle.TLabel", foreground=muted)
+    style.configure("TSeparator", background=border, lightcolor=border, darkcolor=border)
+    style.configure("Treeview.Heading", foreground=text, relief="flat", padding=(6, 4))
+    style.configure("Treeview", borderwidth=0, padding=0)
+    style.configure("Horizontal.TProgressbar", thickness=9, bordercolor=border)
+    style.configure("TNotebook", background=background, borderwidth=0, lightcolor=background, darkcolor=background)
+    style.configure("TNotebook.Tab", padding=(getattr(getattr(root, "tabs", None), "tab_padding", 7), 5),
+                    lightcolor=border, darkcolor=border, bordercolor=border)
+    for control in ("TRadiobutton", "TCheckbutton"):
+        style.configure(control, background=background, foreground=text, indicatorbackground=field)
+        style.map(control, background=[("disabled", background), ("active", hover), ("!active", background)],
+                  foreground=[("disabled", muted), ("!disabled", text)],
+                  indicatorbackground=[("disabled", button), ("selected", accent), ("active", button)],
+                  indicatorforeground=[("selected", field), ("!selected", text)],
+                  indicatorcolor=[("selected", accent), ("active", hover), ("!selected", field)],
+                  lightcolor=[("active", hover), ("!active", background)],
+                  darkcolor=[("active", hover), ("!active", background)])
+    style.configure("Primary.TButton", background=selected, foreground="#ffffff", padding=(10, 5))
+    style.map("Primary.TButton", background=[("disabled", border), ("pressed", "#234679"),
+                                            ("active", "#3666a6"), ("!disabled", selected)],
+              foreground=[("!disabled", "#ffffff")])
+    style.configure("Tool.TButton", padding=(3, 1), width=3, font=("TkDefaultFont", 13))
+    style.configure("TButton", padding=(6, 4))
+    style.configure("Treeview", rowheight=max(23, round(root.winfo_fpixels("18p"))))
+    style.map("TNotebook.Tab", bordercolor=[("selected", accent), ("active", accent), ("!active", border)],
+              lightcolor=[("selected", background), ("!selected", field)],
+              darkcolor=[("selected", background), ("!selected", field)],
+              background=[("selected", background), ("active", hover), ("!selected", field)],
               foreground=[("disabled", muted), ("selected", accent), ("!selected", text)])
     for name in ("TButton", "Treeview.Heading"):
         style.configure(name, background=button, lightcolor=button, darkcolor=button)
         states = [("disabled", background), ("pressed", border), ("active", hover)]
         style.map(name, background=states, lightcolor=states, darkcolor=states, bordercolor=[("focus", accent)])
     style.configure("Treeview", background=field, fieldbackground=field, foreground=text)
+    style.configure("Treeview.Heading", bordercolor=border)
+    style.map("Treeview.Heading", foreground=[("disabled", muted), ("!disabled", text)],
+              background=[("!disabled", button)], lightcolor=[("!disabled", button)],
+              darkcolor=[("!disabled", button)], bordercolor=[("!disabled", border)])
+    # Keep focus visible when hovering over fields in either theme.
+    style.map("TButton", bordercolor=[("disabled", border), ("focus", accent), ("active", accent), ("!active", border)])
+    style.configure("TCombobox", arrowcolor=text, arrowsize=13)
+    style.configure("TSpinbox", arrowcolor=text)
+    style.configure("TEntry", padding=(5, 3))
     style.map("Treeview", background=[("selected", selected)], foreground=[("selected", highlighted)])
     for name in ("TEntry", "TCombobox", "TSpinbox"):
         style.configure(name, insertcolor=text, fieldbackground=field, foreground=text)
@@ -62,7 +99,8 @@ def apply_palette(root, dark):
                   foreground=[("disabled", muted), ("readonly", text)],
                   background=[("active", hover), ("!active", button)],
                   bordercolor=[("focus", accent)])
-    style.configure("Horizontal.TProgressbar", background=accent, lightcolor=accent, darkcolor=accent)
+    style.configure("Horizontal.TProgressbar", background=accent, lightcolor=accent, darkcolor=accent,
+                    troughcolor=field, bordercolor=border)
     style.configure("Vertical.TScrollbar", background=border, darkcolor=border, lightcolor=border)
     style.map("Vertical.TScrollbar", background=[("active", muted)])
     style.configure("Theme.TCheckbutton", background=background)
@@ -74,6 +112,9 @@ def apply_palette(root, dark):
         "Text": dict(background=field, foreground=text, insertBackground=text,
                      selectBackground=selected, selectForeground=highlighted),
         "Toplevel": dict(background=background),
+        "Frame": dict(background=background),
+        "Canvas": dict(background=border, highlightBackground=border),
+        "Menu": dict(background=field, foreground=text, activeBackground=hover, activeForeground=text),
     }.items():
         for option, color in options.items():
             root.option_add(f"*{widget}.{option}", color)
@@ -85,6 +126,8 @@ def apply_palette(root, dark):
                 if root.tk.call("winfo", "exists", popup):
                     root.tk.call(popup, "configure", "-background", field, "-foreground", text,
                                  "-selectbackground", selected, "-selectforeground", highlighted)
+            elif isinstance(child, tk.Canvas):
+                child.configure(background=border, highlightbackground=border)
             elif isinstance(child, tk.Text):
                 child.configure(background=field, foreground=text, insertbackground=text,
                                 selectbackground=selected, selectforeground=highlighted)

@@ -63,7 +63,11 @@ class AppearanceTests(unittest.TestCase):
                 app.update()
                 panel = app.nametowidget(tab)
                 self.assertIs(panel.footer.panel, panel)
+                self.assertTrue(tabs.tab(tab, "image"))
+                self.assertEqual([app.nametowidget(t).surface.winfo_ismapped() for t in tabs.tabs()],
+                                 [t == tab for t in tabs.tabs()])
         finally:
+            app.update_idletasks()
             app.destroy()
 
     @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "needs a desktop or Xvfb")
@@ -90,6 +94,10 @@ class AppearanceTests(unittest.TestCase):
             app.update()
             self.assertNotEqual(style.lookup("Treeview", "fieldbackground"), light)
             self.assertTrue(dark_mode_enabled(self.path))
+            for control in ("TRadiobutton", "TCheckbutton"):
+                self.assertEqual(style.lookup(control, "background", ("active",)),
+                                 style.lookup("TButton", "background", ("active",)))
+
             for panel in panels:
                 tabs.select(panel)
                 app.update()
@@ -97,6 +105,7 @@ class AppearanceTests(unittest.TestCase):
                 self.assertLess(panel.footer.convert.winfo_rootx(), panel.footer.close.winfo_rootx())
             self.assertEqual(panels[0].dpi.get(), "177")
         finally:
+            app.update_idletasks()
             app.destroy()
 
         app = create_window(self.directory)
@@ -107,6 +116,7 @@ class AppearanceTests(unittest.TestCase):
             self.assertEqual(ttk.Style(app).lookup("Treeview", "fieldbackground"), light)
             self.assertFalse(dark_mode_enabled(self.path))
         finally:
+            app.update_idletasks()
             app.destroy()
 
     @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "needs a desktop or Xvfb")
@@ -158,4 +168,40 @@ class AppearanceTests(unittest.TestCase):
                 self.assertEqual(len(positions), 1)
             self.assertFalse(unmapped)
         finally:
+            app.update_idletasks()
+            app.destroy()
+
+    @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "needs a display")
+    def test_tab_icons_and_footer_stay_aligned_with_all_optional_tools(self):
+        from tkinter import ttk
+        from pdf_image_converter import create_window
+
+        with patch("pdf_image_converter.office_enabled", return_value=True), \
+                patch("pdf_image_converter.find_office", return_value=Path("office")), \
+                patch("pdf_image_converter.cad_available", return_value=True), \
+                patch("pdf_image_converter.ocr_enabled", return_value=True), \
+                patch("pdf_image_converter.available_models", return_value={"eng", "ell", "osd"}):
+            app = create_window(self.directory)
+        try:
+            app.update()
+            tabs = app.tabs
+            self.assertEqual(len(tabs.tabs()), 8)
+            self.assertEqual(len({str(tabs.tab(key, "image")) for key in tabs.tabs()}), 8)
+            for width, height in (app.minsize(), (1050, 670)):
+                app.geometry(f"{width}x{height}")
+                app.update()
+                positions = set()
+                for key in tabs.tabs():
+                    tabs.select(key)
+                    app.update()
+                    current = app.nametowidget(key)
+                    controls = (current.file_list, current.settings, current.footer.convert, current.footer.close)
+                    positions.add(tuple((widget.winfo_rootx(), widget.winfo_rooty(), widget.winfo_height())
+                                        for widget in controls))
+                    self.assertGreater(current.file_list.winfo_height(), 60)
+                self.assertEqual(len(positions), 1)
+                app.theme_switch.invoke()
+                app.update_idletasks()
+        finally:
+            app.update_idletasks()
             app.destroy()

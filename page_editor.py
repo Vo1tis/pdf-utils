@@ -3,7 +3,7 @@
 from contextlib import closing
 from tkinter import StringVar, simpledialog, ttk
 
-from PIL import ImageTk
+from tab_icons import photo_image
 
 from pdf_organizer import Page, PagePlan, parse_pages
 
@@ -23,16 +23,18 @@ class PageEditor(simpledialog.Dialog):
         return [Page(i) for i in range(1, self.count + 1)]
 
     def body(self, master):
-        content = ttk.Frame(master, padding=(10, 6, 10, 0))
+        self.configure(background=ttk.Style(self).lookup(".", "background"))
+        content = ttk.Frame(master, padding=(14, 10, 14, 0))
         content.pack(fill="both", expand=True)
         content.columnconfigure(0, weight=1)
         content.rowconfigure(1, weight=1)
+        content.columnconfigure(1, weight=1)
         self.summary = StringVar()
         ttk.Label(content, textvariable=self.summary).grid(row=0, column=0, sticky="w", pady=(0, 6))
         ttk.Label(content, text="Preview").grid(row=0, column=1, sticky="w", padx=(14, 0), pady=(0, 6))
         table = ttk.Frame(content)
         table.grid(row=1, column=0, sticky="nsew")
-        self.table = ttk.Treeview(table, columns=("order", "page", "rotation"), show="headings", height=11)
+        self.table = ttk.Treeview(table, columns=("order", "page", "rotation"), show="headings", height=10)
         for column, title, size in (("order", "Order", 65), ("page", "Original page", 112),
                                     ("rotation", "Rotation", 85)):
             self.table.heading(column, text=title, anchor="w")
@@ -41,46 +43,102 @@ class PageEditor(simpledialog.Dialog):
         scrollbar.pack(side="right", fill="y")
         self.table.configure(yscrollcommand=scrollbar.set)
         self.table.pack(fill="both", expand=True)
-        self.table.bind("<<TreeviewSelect>>", self._preview)
+        self.table.bind("<<TreeviewSelect>>", self._queue_preview)
+        self.table.bind("<Control-a>", lambda event: self._select_rows(0, 1) or "break")
         self.table.bind("<Delete>", lambda _: self._remove())
-        frame = ttk.Frame(content, width=212, height=236, relief="sunken", borderwidth=1)
+        frame = ttk.Frame(content, width=240, height=260, relief="sunken", borderwidth=1)
         frame.grid(row=1, column=1, sticky="nsew", padx=(14, 0))
         frame.pack_propagate(False)
-        self.preview = ttk.Label(frame, anchor="center", justify="center", wraplength=198)
+        self.preview = ttk.Label(frame, anchor="center", justify="center", wraplength=210)
         self.preview.pack(fill="both", expand=True)
+        self.preview.bind("<Configure>", self._size_preview)
+        self.pending_preview = None
+        tools = ttk.Frame(content)
+        tools.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.tools = []
+        for symbol, hint, command in (
+            ("↑", "Move up", lambda: self._move(-1)), ("↓", "Move down", lambda: self._move(1)),
+            ("↶", "Rotate left 90°", lambda: self._rotate(-90)), ("↷", "Rotate right 90°", lambda: self._rotate(90)),
+            ("×", "Remove selected pages", self._remove),
+        ):
+            button = ttk.Button(tools, text=symbol, style="Tool.TButton", command=command)
+            button.pack(side="left", padx=(0, 10 if len(self.tools) in (1, 3) else 4))
+            self.tools.append(button)
+            self._hint(button, hint)
+        self.keep = ttk.Button(tools, text="Keep selected", command=self._keep)
+        self.keep.pack(side="left", padx=(5, 0))
+        self._hint(self.keep, "Keep only the selected pages, in their current order.")
         selection = ttk.Frame(content)
-        selection.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        selection.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(selection, text="Select by order").pack(side="left", padx=(0, 8))
         for label, offset, step in (("Odd pages", 0, 2), ("Even pages", 1, 2), ("Select all", 0, 1)):
             ttk.Button(selection, text=label, command=lambda start=offset, stride=step: self._select_rows(start, stride)
                        ).pack(side="left", padx=(0, 5))
-
-        tools = ttk.Frame(content)
-        tools.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        for text, command in (("Move up", lambda: self._move(-1)), ("Move down", lambda: self._move(1)),
-                              ("Rotate left", lambda: self._rotate(-90)), ("Rotate right", lambda: self._rotate(90)),
-                              ("Remove", self._remove)):
-            ttk.Button(tools, text=text, command=command).pack(side="left", padx=(0, 5))
         select = ttk.Frame(content)
         select.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        ttk.Label(select, text="Keep in order").pack(side="left", padx=(0, 8))
-        self.ranges = ttk.Entry(select, width=20)
+        ttk.Label(select, text="Original pages").pack(side="left", padx=(0, 8))
+        self.ranges = ttk.Entry(select, width=18)
         self.ranges.pack(side="left", fill="x", expand=True)
         self.ranges.bind("<Return>", self._apply_range)
-        ttk.Button(select, text="Apply", command=self._apply_range).pack(side="left", padx=6)
-        ttk.Button(select, text="Reset all", command=self._reset).pack(side="left")
-        self.note = StringVar(value="Enter original page numbers, e.g. 4, 1-3. Use Ctrl or Shift to select several rows.")
-        ttk.Label(content, textvariable=self.note, wraplength=530).grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Button(select, text="Apply range", command=self._apply_range).pack(side="left", padx=(6, 0))
+        self.tip = "Use Ctrl or Shift to select pages, or enter a range above (e.g. 4, 1-3)."
+        self.note = StringVar(value=self.tip)
+        ttk.Label(content, textvariable=self.note, width=1, wraplength=485, anchor="nw").grid(
+            row=5, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
+        content.rowconfigure(5, minsize=44)
+        self.table.bind("<<TreeviewSelect>>", self._selection_changed, add=True)
         self._refresh([self.pages[0].number])
         return self.table
 
     def buttonbox(self):
-        actions = ttk.Frame(self, padding=(14, 8, 14, 12))
+        ttk.Separator(self).pack(fill="x", padx=16)
+        actions = ttk.Frame(self, padding=(16, 12))
         actions.pack(fill="x")
+        ttk.Button(actions, text="Reset all", command=self._reset).pack(side="left")
         ttk.Button(actions, text="Cancel", command=self.cancel).pack(side="right")
-        ttk.Button(actions, text="Done", command=self.ok).pack(side="right", padx=(0, 6))
+        ttk.Button(actions, text="Done", style="Primary.TButton", command=self.ok).pack(side="right", padx=(0, 8))
+        self.bind("<Destroy>", self._discard_preview)
         self.bind("<Escape>", self.cancel)
+        self.bind("<Control-Return>", lambda event: self.ok())
+        self.update_idletasks()
+        # Establish the minimum once. Changing a preview or note must not resize the dialog.
+        self.minsize(self.winfo_reqwidth(), self.winfo_reqheight())
+        # Simpledialog measures only after body and actions exist. Anchor once, then let
+        # the user decide how much room to give the preview.
+        self.geometry(f"{self.winfo_reqwidth()}x{self.winfo_reqheight()}")
+        self.resizable(True, True)
+
+    def _hint(self, button, text):
+        def show(event):
+            self.previous_note = self.note.get()
+            self.note.set(text)
+
+        def restore(event):
+            if self.note.get() == text:
+                self.note.set(self.previous_note)
+
+        for event in ("<Enter>", "<FocusIn>"):
+            button.bind(event, show)
+        for event in ("<Leave>", "<FocusOut>"):
+            button.bind(event, restore)
+
+    def _selection_changed(self, event):
+        selected = self.table.selection()
+        for button in self.tools:
+            button.state(["!disabled" if selected else "disabled"])
+        can_filter = 0 < len(selected) < len(self.pages)
+        for button in (self.keep, self.tools[-1]):
+            button.state(["!disabled" if can_filter else "disabled"])
+
+    def _keep(self):
+        selected = set(map(int, self.table.selection()))
+        if not selected:
+            self.note.set("Select at least one page to keep.")
+            return
+        self.pages = [page for page in self.pages if page.number in selected]
+        self.ranges.delete(0, "end")
+        self._refresh([self.pages[0].number])
+        self.note.set("Only the chosen pages remain. Reset all restores the original document.")
 
     def _refresh(self, selected):
         self.summary.set(f"Keeping {len(self.pages)} of {self.count} pages")
@@ -92,6 +150,25 @@ class PageEditor(simpledialog.Dialog):
             self.table.focus(str(selected[0]))
             self.table.see(str(selected[0]))
 
+    def _discard_preview(self, event):
+        if event.widget is self and self.pending_preview:
+            self.after_cancel(self.pending_preview)
+
+    def _queue_preview(self, event):
+        # Moving through a long document with an arrow key shouldn't render every intermediate page.
+        if self.pending_preview:
+            self.after_cancel(self.pending_preview)
+        self.pending_preview = self.after(45, self._render_preview)
+
+    def _size_preview(self, event):
+        if self.pending_preview:
+            self.after_cancel(self.pending_preview)
+        self.pending_preview = self.after(75, self._render_preview)
+
+    def _render_preview(self):
+        self.pending_preview = None
+        self._preview(None)
+
     def _preview(self, _event):
         selected = self.table.selection()
         if not selected:
@@ -101,10 +178,13 @@ class PageEditor(simpledialog.Dialog):
         try:
             with closing(self.document[number - 1]) as page:
                 width, height = page.get_size()
-                scale = min(200 / max(width, height), 2)
+                if item.rotation % 180:
+                    width, height = height, width
+                available = self.preview.winfo_width(), self.preview.winfo_height()
+                scale = min(max(180, available[0] - 18) / width, max(180, available[1] - 18) / height, 2)
                 with closing(page.render(scale=scale, rotation=item.rotation, rev_byteorder=True)) as bitmap:
                     with bitmap.to_pil() as image:
-                        self.photo = ImageTk.PhotoImage(image, master=self)
+                        self.photo = photo_image(image, self)
             self.preview.configure(image=self.photo, text="")
         except Exception:
             self.preview.configure(image="", text=f"Preview unavailable for page {number}.")
@@ -128,9 +208,9 @@ class PageEditor(simpledialog.Dialog):
         self.table.focus_set()
 
     def _rotate(self, degrees):
-        selected = list(map(int, self.table.selection()))
+        selected = set(map(int, self.table.selection()))
         self.pages = [Page(p.number, (p.rotation + degrees) % 360) if p.number in selected else p for p in self.pages]
-        self._refresh(selected)
+        self._refresh([p.number for p in self.pages if p.number in selected])
 
     def _remove(self):
         selected = self.table.selection()
@@ -161,7 +241,7 @@ class PageEditor(simpledialog.Dialog):
             self.pages = [current.get(number, Page(number)) for number in order]
             self.ranges.delete(0, "end")
             self._refresh(order[:1])
-            self.note.set("Page order updated. Click Done to keep these edits.")
+            self.note.set("Page order updated. Choose Done to keep these edits.")
         return "break"
 
     def validate(self):

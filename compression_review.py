@@ -19,7 +19,13 @@ class CompressionReview(simpledialog.Dialog):
         self.center = (0.5, 0.5)
         self.photos = []
         self.groups = batches(plan.balanced, plan.target) if plan.can_batch() else []
+        self._render_id = None
         super().__init__(parent.winfo_toplevel(), "Review compression")
+
+    def destroy(self):
+        if self._render_id:
+            self.after_cancel(self._render_id)
+        super().destroy()
 
     def body(self, master):
         plan = self.plan
@@ -114,7 +120,7 @@ class CompressionReview(simpledialog.Dialog):
         for col, label in enumerate(("Original", "Selected result")):
             previews.columnconfigure(col, weight=1, uniform="preview")
             ttk.Label(previews, text=label).grid(row=0, column=col)
-            pane = tk.Canvas(previews, width=310, height=198, background="#747983", highlightthickness=0, cursor="crosshair")
+            pane = tk.Canvas(previews, width=310, height=198, background=ttk.Style(self).lookup(".", "bordercolor"), highlightthickness=0, cursor="crosshair")
             pane.grid(row=1, column=col, sticky="ew", padx=3)
             pane.bind("<Button-1>", self._zoom_at)
             self.images.append(pane)
@@ -200,7 +206,7 @@ class CompressionReview(simpledialog.Dialog):
         self._show()
 
     def _zoom_at(self, event):
-        if not self.photos:
+        if self._render_id or not self.photos:
             return
         photo = self.photos[0]
         x = (event.x - event.widget.winfo_width() / 2) / photo.width()
@@ -210,6 +216,13 @@ class CompressionReview(simpledialog.Dialog):
         self._show()
 
     def _show(self):
+        # Coalesce fast keyboard navigation; PDFium stays on the UI thread.
+        if getattr(self, "_render_id", None):
+            self.after_cancel(self._render_id)
+        self._render_id = self.after(50, self._render_pair)
+
+    def _render_pair(self):
+        self._render_id = None
         source = self.plan.sources[self.index]
         item = self._items()[self.index]
         info = f"{source.path.name[:58]}   ·   {item.method}"

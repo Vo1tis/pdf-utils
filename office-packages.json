@@ -1,0 +1,17 @@
+{
+  "win": {
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi",
+    "size": 376360960,
+    "sha256": "ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db"
+  },
+  "linux": {
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/deb/x86_64/LibreOffice_26.8.4_Linux_x86-64_deb.tar.gz",
+    "size": 222768289,
+    "sha256": "85f94dd96f82406b84270e3818666ef3a906a5963105fcf4c8e7724d3e6bff75"
+  },
+  "extractor": {
+    "url": "https://github.com/activescott/lessmsi/releases/download/v2.12.15/lessmsi-v2.12.15.zip",
+    "sha256": "4769e9a5ccbf9ae26821f0b8a78c0ced92742501791d1c480403889dc6350e28",
+    "size": 743080
+  }
+}

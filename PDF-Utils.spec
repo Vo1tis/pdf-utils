@@ -14,6 +14,8 @@ datas = collect_data_files("ezdxf") if cad else []
 app_icon = str(root / "assets" / "PDF-Utils.ico")
 if not cad:
     datas.append((str(root / "cad-packages.json"), "."))
+    datas.append((str(root / "ocr-packages.json"), "."))
+    datas.append((str(root / "office-packages.json"), "."))
     datas.append((os.environ["PDF_UTILS_CAD_MANIFEST"], "."))
     datas.append((app_icon, "assets"))
     datas.append((str(root / "assets" / "studious-capybara.png"), "assets"))

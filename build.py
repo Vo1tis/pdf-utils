@@ -67,7 +67,8 @@ def package_release(executable: Path, windows: bool, *, cad: bool = False) -> Pa
     architecture = "x64" if machine in ("amd64", "x86_64") else machine
     release_dir = PROJECT / "release"
     release_dir.mkdir(exist_ok=True)
-    archive_name = f"{APP}-{'CAD-' if cad else ''}{platform_name}-{architecture}"
+    prefix = "Addon-CAD" if cad else APP
+    archive_name = f"{prefix}-{platform_name}-{architecture}"
     suffix = ".zip" if windows else ".tar.gz"
 
     with TemporaryDirectory(dir=PROJECT / ".build") as temporary:
@@ -78,6 +79,8 @@ def package_release(executable: Path, windows: bool, *, cad: bool = False) -> Pa
         for name in ("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copyfile(PROJECT / name, bundle / name)
         if not cad:
+            for manifest in ("cad-packages.json", "office-packages.json", "ocr-packages.json"):
+                shutil.copyfile(PROJECT / manifest, bundle / manifest)
             (bundle / "docs").mkdir()
             shutil.copyfile(PROJECT / "docs" / "voo.png", bundle / "docs" / "voo.png")
             (bundle / "assets").mkdir()

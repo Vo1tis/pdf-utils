@@ -112,6 +112,46 @@ class OrganizeTests(unittest.TestCase):
         self.assertEqual(sorted(f.name for f in result.folder.rglob("*.png")),
                          ["page_001.png", "page_002.png", "page_004.png"])
 
+    def test_footer_follows_visible_bottom_and_preserves_input(self):
+        from contextlib import closing
+        import pypdfium2 as pdfium
+
+        source = self.home / "Σχέδιο (test).pdf"
+        with pikepdf.new() as pdf:
+            for angle in range(0, 360, 90):
+                page = pdf.add_blank_page(page_size=(360, 460))
+                page.obj.CropBox = [20, 14, 310, 400]
+                page.obj.Rotate = angle
+            pdf.save(source)
+        before = source.read_bytes()
+        plan = PagePlan(4, tuple(Page(number, 90) for number in range(1, 5)))
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                result = organize_pdfs([source], self.home, {source: plan}, lambda _: None,
+                                       merge=True, filename_footer=enabled)
+                self.assertEqual(result.errors, [])
+                with closing(pdfium.PdfDocument(next(result.folder.glob("*.pdf")))) as pages:
+                    for number in range(4):
+                        with closing(pages[number]) as page, closing(page.render()) as bitmap:
+                            with bitmap.to_pil() as image:
+                                box = image.convert("L").point(lambda x: 255 - x).getbbox()
+                                if enabled:
+                                    self.assertIsNotNone(box)
+                                    self.assertGreater(box[1], image.height * .89)
+                                    self.assertLessEqual(box[2], image.width)
+                                else:
+                                    self.assertIsNone(box)
+        self.assertEqual(source.read_bytes(), before)
+
+    def test_counts_are_quiet_for_locked_and_broken_files(self):
+        from pdf_organizer import count_pages
+        locked = self.home / "locked.pdf"
+        self.make(locked, [150], password="test")
+        broken = self.home / "broken.pdf"
+        broken.write_bytes(b"not a PDF")
+        self.assertEqual([count_pages(path) for path in (self.a, self.b, locked, broken)],
+                         [5, 2, "Locked", "Unreadable"])
+
     def test_ranges(self):
         self.assertEqual(parse_pages("4, 1-3, 7-5", 7), [4, 1, 2, 3, 7, 6, 5])
         for bad in ("", "0", "1-9", "2,2", "1-2,2-3", "4-", "3,,4", "x", "999999999-1"):
@@ -131,6 +171,26 @@ class OrganizeTests(unittest.TestCase):
             tabs.select(tab)
             tab._add_paths([self.a, self.b])
             key = str(self.a.resolve())
+            from time import monotonic, sleep
+            until = monotonic() + 3
+            while tab.counting and monotonic() < until:
+                app.update()
+                sleep(.01)
+            self.assertEqual(tab.page_summary.get(), "7 pages")
+            self.assertEqual(str(tab.file_list.set(key, "pages")), "5")
+            self.assertFalse(tab.filename_footer.get())
+            tab.more.invoke()
+            tab.stamp.invoke()
+            tab.more.invoke()
+            self.assertIn("Footer on", tab.more.cget("text"))
+            self.assertTrue(tab._conversion_job([self.a], self.home).keywords["filename_footer"])
+            tab.pdf_output.set(SPLIT_PDFS)
+            tab._refresh_controls()
+            self.assertFalse(tab.more.winfo_manager())
+            self.assertFalse(tab._conversion_job([self.a], self.home).keywords["filename_footer"])
+            tab.filename_footer.set(False)
+            tab.pdf_output.set(tab.pdf_output_box.cget("values")[0])
+            tab._refresh_controls()
             self.assertEqual(tab.file_list.focus(), key)
             self.assertEqual(tab.file_list.selection(), (key,))
             app.update()
@@ -150,6 +210,13 @@ class OrganizeTests(unittest.TestCase):
                     self.assertEqual(dialog.table.selection(), ("1", "3"))
                     buttons["Select all"].invoke()
                     self.assertEqual(dialog.table.selection(), ("4", "1", "2", "3"))
+                    dialog.table.selection_set("1", "4")
+                    dialog._rotate(90)
+                    dialog._keep()
+                    self.assertEqual([(page.number, page.rotation) for page in dialog.pages], [(4, 90), (1, 90)])
+                    dialog._reset()
+                    dialog.ranges.insert(0, "4,1-3")
+                    dialog._apply_range()
                     dialog.table.selection_set("1", "2")
                     dialog._move(-1)
                     dialog._rotate(-90)

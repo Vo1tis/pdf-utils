@@ -4,7 +4,7 @@ import io
 import re
 from collections.abc import Callable, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from math import ceil, isclose, nextafter
 from pathlib import Path
@@ -44,6 +44,7 @@ class ConversionResult:
     skipped: int = 0
     cancelled: bool = False
     unchanged: int = 0
+    warnings: list[str] = field(default_factory=list)
 
 
 def natural_order(path: Path) -> tuple:

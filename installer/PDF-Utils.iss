@@ -2,7 +2,7 @@
   #error Run build_installer.py to supply the portable app files.
 #endif
 
-#define AppVersion "0.4.0"
+#define AppVersion "0.5.0"
 #define IconName "PDF-Utils-" + Copy(GetSHA256OfFile(SourcePath + "..\assets\PDF-Utils.ico"), 1, 12) + ".ico"
 #define ProductId "{202231D2-092A-4E95-A6CD-B2D154D05107}"
 
@@ -29,17 +29,24 @@ SetupLogging=yes
 [Tasks]
 Name: "cad"; Description: "Install CAD support (DWG and DXF)"; Flags: unchecked
 
+Name: "office"; Description: "Enable Office to PDF (set up LibreOffice on first launch if needed)"; Flags: unchecked
+Name: "ocr"; Description: "Searchable PDF (Experimental) - set up OCR on first launch"; Flags: unchecked
+
 [Files]
 Source: "..\assets\PDF-Utils.ico"; DestDir: "{app}\assets"; DestName: "{#IconName}"; Flags: ignoreversion
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{tmp}\pdf-utils-librecad\*"; DestDir: "{app}\cad-tools\librecad"; Flags: external ignoreversion recursesubdirs createallsubdirs; Check: InstallLibreCAD
-Source: "{tmp}\pdf-utils-libredwg\libredwg-0.dll"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion; Check: InstallLibreDWG
-Source: "{tmp}\pdf-utils-libredwg\libiconv-2.dll"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion; Check: InstallLibreDWG
-Source: "{tmp}\pdf-utils-libredwg\README.txt"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion; Check: InstallLibreDWG
-Source: "{tmp}\pdf-utils-libredwg\dwg2dxf.exe"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion; Check: InstallLibreDWG
+Source: "{tmp}\pdf-utils-librecad\*"; DestDir: "{app}\cad-tools\librecad"; Flags: external ignoreversion recursesubdirs createallsubdirs uninsneveruninstall; AfterInstall: RecordPrivateTool; Check: InstallLibreCAD
+Source: "{tmp}\pdf-utils-libredwg\libredwg-0.dll"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion uninsneveruninstall; AfterInstall: RecordPrivateTool; Check: InstallLibreDWG
+Source: "{tmp}\pdf-utils-libredwg\libiconv-2.dll"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion uninsneveruninstall; AfterInstall: RecordPrivateTool; Check: InstallLibreDWG
+Source: "{tmp}\pdf-utils-libredwg\README.txt"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion uninsneveruninstall; AfterInstall: RecordPrivateTool; Check: InstallLibreDWG
+Source: "{tmp}\pdf-utils-libredwg\dwg2dxf.exe"; DestDir: "{app}\cad-tools\libredwg"; Flags: external ignoreversion uninsneveruninstall; AfterInstall: RecordPrivateTool; Check: InstallLibreDWG
 Source: "{tmp}\librecad-path.txt"; DestDir: "{app}\cad-tools"; Flags: external ignoreversion; Check: ConfigureLibreCAD
 
 Source: "{tmp}\pdf-utils-addon\cad-tools\*"; DestDir: "{app}\cad-tools"; Flags: external ignoreversion recursesubdirs createallsubdirs; Check: InstallAddon
+
+[UninstallDelete]
+Type: files; Name: "{app}\office.request"
+Type: files; Name: "{app}\ocr.request"
 
 [Icons]
 Name: "{group}\PDF Utils"; Filename: "{app}\PDF-Utils.exe"; IconFilename: "{app}\assets\{#IconName}"
@@ -49,7 +56,7 @@ Filename: "{app}\PDF-Utils.exe"; Description: "Open PDF Utils"; Flags: postinsta
 
 [Code]
 const
-  AddonName = 'PDF-Utils-CAD-windows-x64.zip';
+  AddonName = 'Addon-CAD-windows-x64.zip';
   AddonHash = '{#CADHash}';
   AddonURL = 'https://github.com/Vo1tis/pdf-utils/releases/download/v{#AppVersion}/';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1';
@@ -221,6 +228,8 @@ begin
   Candidate := FindLibreCAD;
   if Candidate = '' then
   begin
+    if DirExists(ExpandConstant('{app}\cad-tools\librecad')) then
+      RaiseException('The local LibreCAD directory already exists. Move it aside before retrying.');
     PackageFile := Fetch(LibreCADURL, 'LibreCAD-v2.2.1.6-win64-msvc.exe', LibreCADHash);
     Extractor := Fetch(SevenZipURL, '7z2606-x64.exe', SevenZipHash);
     MapArchiveExtensions('.exe', '.7z');
@@ -266,6 +275,8 @@ begin
     Log('Reusing the available LibreDWG helper.');
     Exit;
   end;
+  if DirExists(ExpandConstant('{app}\cad-tools\libredwg')) then
+    RaiseException('The local LibreDWG directory already exists. Move it aside before retrying.');
   PackageFile := Fetch(LibreDWGURL, 'libredwg-0.15-win64.zip', LibreDWGHash);
   Destination := ExpandConstant('{tmp}\pdf-utils-libredwg');
   ExtractArchive(PackageFile, Destination, '', True, nil);
@@ -416,11 +427,131 @@ begin
   end;
 end;
 
+// Only record copies created here. Reused installations and Browse paths are never inputs.
+procedure RecordPrivateTool;
+var
+  Base, Relative: String;
+begin
+  Base := ExpandConstant('{app}\cad-tools\');
+  if CompareText(Copy(CurrentFileName, 1, Length(Base)), Base) <> 0 then
+    RaiseException('Unexpected add-on destination.');
+  Relative := Copy(CurrentFileName, Length(Base) + 1, MaxInt);
+  if not SaveStringToFile(Base + '.pdf-utils-cad-files',
+      UTF8Encode(GetSHA256OfFile(CurrentFileName) + '|' + Relative + #13#10), True) then
+    RaiseException('Could not record the private CAD files.');
+end;
+
+function ToolAttributes(Name: String): Integer;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function PlainPath(Name: String): Boolean;
+var
+  Attr: Integer;
+begin
+  Attr := ToolAttributes(Name);
+  Result := (Attr <> -1) and ((Attr and $400) = 0);
+end;
+
+function OwnedPath(const Base, Relative: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Relative = '') or (Pos('..', Relative) > 0) or (Pos(':', Relative) > 0) or
+     (Pos('/', Relative) > 0) or (Pos('\\', Relative) > 0) or
+     (Pos('.\', Relative) > 0) or (Pos(' \', Relative) > 0) then Exit;
+  if CompareText(ExtractFileName(Base), 'office-tools') = 0 then begin
+    if Pos('runtime\', Lowercase(Relative)) <> 1 then Exit;
+  end else if CompareText(ExtractFileName(Base), 'ocr-tools') = 0 then begin
+    if (Pos('runtime\', Lowercase(Relative)) <> 1) and
+       (Pos('data\', Lowercase(Relative)) <> 1) then Exit;
+  end else if (Pos('librecad\', Lowercase(Relative)) <> 1) and
+     (Pos('libredwg\', Lowercase(Relative)) <> 1) and
+     (Relative <> 'PDF-Utils-CAD-v1.exe') then Exit;
+  if not PlainPath(ExtractFileDir(Base)) or not PlainPath(Base) then Exit;
+  for I := 1 to Length(Relative) do
+    if Relative[I] = '\' then
+      if not PlainPath(Base + '\' + Copy(Relative, 1, I-1)) then Exit;
+  Result := PlainPath(Base + '\' + Relative);
+end;
+
+procedure OfferToolCleanup(const Base: String);
+var
+  Receipt, Relative, Target, Folder, Names: String;
+  Lines: TArrayOfString;
+  I: Integer;
+  CAD, DWG, Helper, Leftovers: Boolean;
+begin
+  if ExtractFileName(Base) = 'office-tools' then
+    Receipt := Base + '\.pdf-utils-office-files'
+  else if ExtractFileName(Base) = 'ocr-tools' then
+    Receipt := Base + '\.pdf-utils-ocr-files'
+  else
+    Receipt := Base + '\.pdf-utils-cad-files';
+  if not PlainPath(Base) or not PlainPath(Receipt) then Exit;
+  if not LoadStringsFromFile(Receipt, Lines) then Exit;
+  CAD := False;
+  DWG := False;
+  Helper := False;
+  for I := 0 to GetArrayLength(Lines)-1 do begin
+    Relative := Copy(Lines[I], 66, MaxInt);
+    if (Copy(Lines[I], 65, 1) = '|') and OwnedPath(Base, Relative) then begin
+      if Pos('librecad\', Lowercase(Relative)) = 1 then CAD := True
+      else if Pos('libredwg\', Lowercase(Relative)) = 1 then DWG := True
+      else Helper := True;
+    end;
+  end;
+  Names := '';
+  if CAD then Names := Names + #13#10 + '  - LibreCAD';
+  if DWG then Names := Names + #13#10 + '  - LibreDWG';
+  if Helper then Names := Names + #13#10 + '  - PDF Utils CAD helper';
+  if Helper and (ExtractFileName(Base) = 'office-tools') then Names := 'LibreOffice (Office to PDF)';
+  if Helper and (ExtractFileName(Base) = 'ocr-tools') then Names := 'Tesseract and OCR language files';
+  if Names = '' then Exit;
+  if MsgBox('Also remove these private tools installed by PDF Utils?' + #13#10 + Names +
+     '' + #13#10#13#10 + Base + #13#10#13#10 +
+     'Only unchanged files are eligible. Other installations and shared runtimes are kept.',
+     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
+  Leftovers := False;
+  for I := GetArrayLength(Lines)-1 downto 0 do begin
+    Relative := Copy(Lines[I], 66, MaxInt);
+    Target := Base + '\' + Relative;
+    if (Copy(Lines[I], 65, 1) = '|') and OwnedPath(Base, Relative) then begin
+      try
+        if CompareText(GetSHA256OfFile(Target), Copy(Lines[I], 1, 64)) = 0 then begin
+          if DeleteFile(Target) then begin
+            Folder := ExtractFileDir(Target);
+            while (CompareText(Folder, Base) <> 0) and (Length(Folder) > Length(Base)) do begin
+              if not RemoveDir(Folder) then Break;
+              Folder := ExtractFileDir(Folder);
+            end;
+          end else Leftovers := True;
+        end else Leftovers := True;
+      except
+        Leftovers := True;
+      end;
+    end;
+  end;
+  if Leftovers then
+    MsgBox('Some files changed or were in use. They were kept in ' + Base, mbInformation, MB_OK)
+  else begin
+    DeleteFile(Receipt);
+    RemoveDir(Base);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Shell, Link: Variant;
 begin
-  if (CurUninstallStep <> usUninstall) or not FileExists(DesktopLink) then
+  if CurUninstallStep <> usUninstall then Exit;
+  if not UninstallSilent then begin
+    OfferToolCleanup(ExpandConstant('{userappdata}\PDF Image Converter\office-tools'));
+    OfferToolCleanup(ExpandConstant('{userappdata}\PDF Image Converter\ocr-tools'));
+    OfferToolCleanup(ExpandConstant('{app}\cad-tools'));
+    OfferToolCleanup(ExpandConstant('{userappdata}\PDF Image Converter\cad-tools'));
+  end;
+  if not FileExists(DesktopLink) then
     Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
@@ -434,8 +565,13 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssPostInstall then begin
     RefreshDesktopIcon;
+    if WizardIsTaskSelected('office') then
+      SaveStringToFile(ExpandConstant('{app}\office.request'), '1', False);
+    if WizardIsTaskSelected('ocr') then
+      SaveStringToFile(ExpandConstant('{app}\ocr.request'), '1', False);
+  end;
   if (CurStep = ssPostInstall) and (CADProblem <> '') then
     SuppressibleMsgBox('PDF Utils is installed. CAD setup did not finish.' + #13#10 + #13#10 +
       CADProblem + #13#10 + #13#10 + 'Run Setup again and select CAD support to retry.',

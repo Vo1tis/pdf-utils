@@ -48,7 +48,7 @@ def main() -> None:
     if not archive.is_file():
         parser.error(f"{archive.name} is missing. Run python build.py on Windows x64 first.")
 
-    addon = RELEASE / "PDF-Utils-CAD-windows-x64.zip"
+    addon = RELEASE / "Addon-CAD-windows-x64.zip"
     if not addon.is_file():
         parser.error(f"{addon.name} is missing. Run python build.py first.")
     with addon.open("rb") as stream:

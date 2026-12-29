@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from urllib.request import urlopen
+from external_tools import Cancelled
 
 from cad_conversion import cad_available, cad_helper, find_dwg2dxf, find_librecad, tool_folders, _run_tool
 
@@ -45,10 +46,6 @@ def missing_packages() -> list[Package]:
     if not find_dwg2dxf():
         packages.append(Package("LibreDWG", **sources["win_dwg" if windows else "linux_dwg"]))
     return packages
-
-
-class Cancelled(Exception):
-    pass
 
 
 def windows_download(url: str):
@@ -104,6 +101,7 @@ def chunks(local: Path | None, url: str):
         if sys.platform == "win32":
             yield from windows_download(url)
             return
+    # This is a socket-operation timeout, not a deadline for the whole download.
     with (local.open("rb") if local else urlopen(url, timeout=30)) as source:
         if not local and not source.geturl().startswith("https://"):
             raise ValueError("Downloads require HTTPS.")
@@ -111,7 +109,7 @@ def chunks(local: Path | None, url: str):
             yield chunk
 
 
-def fetch(package: Package, staging: Path, progress, cancel: Event) -> Path:
+def fetch(package: Package, staging: Path, progress, cancel: Event, *, offset=0, total=None) -> Path:
     local = Path(sys.executable).parent / package.filename
     target = staging / package.filename
     digest = hashlib.sha256()
@@ -129,10 +127,30 @@ def fetch(package: Package, staging: Path, progress, cancel: Event) -> Path:
                 raise ValueError(f"The {package.title} download is larger than expected.")
             digest.update(chunk)
             output.write(chunk)
-            progress(f"{package.title}   {received / 1e6:.1f} / {package.size / 1e6:.1f} MB")
+            phase = "Checking" if offline else "Downloading"
+            if total:
+                fraction = (offset + received) / total
+                progress(f"{fraction:.0%}  {phase} {package.title}", fraction)
+            else:
+                progress(f"{phase} {package.title}   {received / 1e6:.1f} / {package.size / 1e6:.1f} MB")
     if received != package.size or digest.hexdigest() != package.sha256:
         raise ValueError(f"Couldn’t verify {package.filename}. Check the file beside PDF Utils or retry the download.")
     return target
+
+
+def fetch_all(packages, staging: Path, progress, cancel: Event):
+    """Finish transfer and verification before starting any installation timer."""
+    assets = []
+    total = sum(package.size for package in packages) if getattr(progress, "show_bytes", False) else None
+    received = 0
+
+    for package in packages:
+        path = fetch(package, staging, progress, cancel, offset=received, total=total)
+        received += package.size
+        if cancel.is_set():
+            raise Cancelled
+        assets.append((package, path))
+    return assets
 
 
 def copy_member(archive, name: str, target: Path):
@@ -142,7 +160,7 @@ def copy_member(archive, name: str, target: Path):
         shutil.copyfileobj(stream, output)
 
 
-def unpack(package: Package, file: Path, staging: Path) -> Path | None:
+def unpack(package: Package, file: Path, staging: Path, stop=None) -> Path | None:
     windows = sys.platform == "win32"
     if package.title == "CAD export":
         helper = staging / cad_helper().name
@@ -153,23 +171,23 @@ def unpack(package: Package, file: Path, staging: Path) -> Path | None:
     if package.title == "7-Zip bootstrap":
         return None
     if package.title == "7-Zip":
-        _run_tool(staging / "7zr.exe", ["x", "-y", "-oextractor", file.name, "7z.exe", "7z.dll"], staging)
+        _run_tool(staging / "7zr.exe", ["x", "-y", "-oextractor", file.name, "7z.exe", "7z.dll"], staging, stop=stop)
         return None
     if package.title == "LibreCAD":
         destination = staging / "librecad"
         if windows:
             _run_tool(staging / "extractor" / "7z.exe",
                       ["x", "-y", "-bb0", "-bso0", "-bsp0", "-xr!$*", "-x!Uninstall.exe",
-                       "-olibrecad", file.name], staging)
+                       "-olibrecad", file.name], staging, stop=stop)
             executable = destination / "LibreCAD.exe"
         else:
             file.chmod(0o755)
-            _run_tool(file, ["--appimage-extract"], staging)
+            _run_tool(file, ["--appimage-extract"], staging, stop=stop)
             (staging / "squashfs-root").rename(destination)
             executable = destination / "AppRun"
         if not executable.is_file():
             raise ValueError("LibreCAD could not be extracted.")
-        _run_tool(executable, ["dxf2pdf", "--help"], staging)
+        _run_tool(executable, ["dxf2pdf", "--help"], staging, stop=stop)
         return destination
 
     destination = staging / "libredwg"
@@ -184,8 +202,22 @@ def unpack(package: Package, file: Path, staging: Path) -> Path | None:
             (destination / "lib/libredwg.so.0.0.13").rename(destination / "lib/libredwg.so.0")
             (destination / "bin/dwg2dxf").chmod(0o755)
     converter = destination / ("dwg2dxf.exe" if windows else "bin/dwg2dxf")
-    _run_tool(converter, ["--version"], staging)
+    _run_tool(converter, ["--version"], staging, stop=stop)
     return destination
+
+
+def _ownership(item: Path, *, base=None, cancel=None) -> bytes:
+    """Only newly staged files can become cleanup candidates. Never scan an existing installation."""
+    paths = sorted(item.rglob("*")) if item.is_dir() else [item]
+    records = []
+    for path in paths:
+        if cancel and cancel.is_set():
+            raise Cancelled
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            records.append(f"{digest}|{path.relative_to(base or item.parent)}\r\n")
+    return "".join(records).encode("utf-8")
 
 
 def install(packages: list[Package], progress, cancel: Event):
@@ -202,12 +234,11 @@ def install(packages: list[Package], progress, cancel: Event):
     with temporary as directory:
         staging = Path(directory)
         ready = []
-        for package in packages:
-            file = fetch(package, staging, progress, cancel)
+        for package, file in fetch_all(packages, staging, progress, cancel):
             if cancel.is_set():
                 raise Cancelled
-            progress(f"Preparing {package.title}…")
-            item = unpack(package, file, staging)
+            progress(f"Installing {package.title}…")
+            item = unpack(package, file, staging, cancel)
             if item:
                 ready.append(item)
             if package.title != "7-Zip bootstrap":
@@ -220,4 +251,14 @@ def install(packages: list[Package], progress, cancel: Event):
             target = folder / item.name
             if target.exists():
                 raise FileExistsError(f"An incomplete CAD component already exists at {target}. Move it aside and retry.")
+            if sys.platform == "win32":
+                receipt = _ownership(item, cancel=cancel)
             item.rename(target)
+            if sys.platform == "win32":
+                try:
+                    with (folder / ".pdf-utils-cad-files").open("ab") as log:
+                        log.write(receipt)
+                except OSError:
+                    # Do not publish an untracked component after a failed write.
+                    target.rename(item)
+                    raise

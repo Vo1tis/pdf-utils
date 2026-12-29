@@ -4,10 +4,34 @@ import ctypes
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
+from threading import Event, Lock
 
 
-def run_tool(tool: Path, args: list[str], workdir: Path) -> None:
+_launch_lock = Lock()
+
+
+class Cancelled(Exception):
+    """The user cancelled an add-on operation."""
+
+
+def _communicate(process, timeout, stop):
+    if stop is None:
+        return process.communicate(timeout=timeout)
+
+    deadline = time.monotonic() + timeout
+    while not stop.is_set():
+        remaining = deadline - time.monotonic()
+        try:
+            return process.communicate(timeout=min(1, remaining))
+        except subprocess.TimeoutExpired:
+            if remaining <= 1:
+                raise
+    raise Cancelled
+
+
+def run_tool(tool: Path, args: list[str], workdir: Path, *, timeout: int = 180, stop: Event | None = None) -> None:
     env = os.environ.copy()
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     options = {}
@@ -30,24 +54,29 @@ def run_tool(tool: Path, args: list[str], workdir: Path) -> None:
 
     # Give child processes their usual DLL search path when launched by PyInstaller.
     set_dll_directory = ctypes.windll.kernel32.SetDllDirectoryW if frozen and sys.platform == "win32" else None
-    if set_dll_directory:
-        set_dll_directory(None)
-    try:
-        process = subprocess.Popen(
-            [str(tool), *args], cwd=workdir, env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options,
-        )
-    finally:
+    # SetDllDirectory affects every thread. Serialize only the short launch step.
+    with _launch_lock:
         if set_dll_directory:
-            set_dll_directory(str(sys._MEIPASS))
+            set_dll_directory(None)
+        try:
+            process = subprocess.Popen(
+                [str(tool), *args], cwd=workdir, env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options,
+            )
+        finally:
+            if set_dll_directory:
+                set_dll_directory(str(sys._MEIPASS))
 
     with process:
         try:
-            stdout, stderr = process.communicate(timeout=180)
-        except subprocess.TimeoutExpired as error:
+            stdout, stderr = _communicate(process, timeout, stop)
+        except (subprocess.TimeoutExpired, Cancelled) as error:
             process.kill()
             process.communicate()
-            raise ValueError(f"{tool.stem} did not finish within three minutes.") from error
+            if isinstance(error, Cancelled):
+                raise
+            limit = f"{timeout // 60} minutes" if timeout % 60 == 0 else f"{timeout} seconds"
+            raise ValueError(f"{tool.stem} did not finish within {limit}.") from error
         if process.returncode:
             diagnostic = (stderr + b"\n" + stdout).decode("utf-8", errors="replace")
             lines = [line.strip() for line in diagnostic.splitlines() if line.strip()]

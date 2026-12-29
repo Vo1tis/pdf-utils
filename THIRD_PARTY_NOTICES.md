@@ -32,3 +32,11 @@ A personal build made with `--local-libredwg` embeds LibreDWG and its bundled na
 ## CAD downloads in PDF Utils
 
 CAD setup checks the size and SHA-256 digest of each tool before using it. The drawing tools run as separate programs. Windows uses [7-Zip and 7zr](https://github.com/ip7z/7zip/releases/tag/26.06) temporarily to extract LibreCAD. Linux uses the [LibreCAD AppImage](https://github.com/LibreCAD/LibreCAD/releases/tag/v2.2.1.6) and [LibreDWG binaries built by Julia BinaryWrappers](https://github.com/JuliaBinaryWrappers/LibreDWG_jll.jl/releases/tag/LibreDWG-v0.13.4%2B0). The complete package list is in [cad-packages.json](cad-packages.json).
+
+## Optional Office and OCR tools
+
+The main archive includes setup code and pinned download metadata. The engines and language files are obtained separately with user consent. Existing installations are reused.
+
+* [LibreOffice](https://www.libreoffice.org/about-us/licenses/) — Office to PDF. Upstream Windows and Linux packages are listed in [office-packages.json](office-packages.json). The Windows helper [lessmsi](https://github.com/activescott/lessmsi) extracts the MSI without registering a system installation.
+* [Tesseract](https://github.com/tesseract-ocr/tesseract) — offline text recognition. The Windows package uses the same temporary 7-Zip tools as CAD. See [ocr-packages.json](ocr-packages.json) for the engine and selected [fast language and orientation models](https://github.com/tesseract-ocr/tessdata_fast). Linux uses the distribution's Tesseract command.
+* The original archives and installed system packages include their own third-party components. Keep the upstream notices with any copy you distribute.

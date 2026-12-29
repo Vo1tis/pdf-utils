@@ -56,15 +56,38 @@ def dark_mode_enabled(path: Path) -> bool:
         return False
 
 
-def office_enabled() -> bool:
+def cad_enabled(directory: Path) -> bool:
+    # Preserve the visible tab for existing installations.
     try:
-        return json.loads((settings_directory() / "office.json").read_text(encoding="utf-8")) == "enabled"
+        return json.loads((directory / "cad.json").read_text(encoding="utf-8")) != "disabled"
+    except (OSError, ValueError):
+        return True
+
+
+def set_cad_enabled(directory: Path, enabled: bool) -> None:
+    _write_json(directory / "cad.json", "enabled" if enabled else "disabled")
+
+
+def ocr_enabled(folder: Path) -> bool:
+    try:
+        return json.loads((folder / "ocr.json").read_text(encoding="utf-8")) == "enabled"
     except (OSError, ValueError):
         return False
 
 
-def set_office_enabled(enabled: bool) -> None:
-    _write_json(settings_directory() / "office.json", "enabled" if enabled else "disabled")
+def set_ocr_enabled(folder: Path, enabled: bool) -> None:
+    _write_json(folder / "ocr.json", "enabled" if enabled else "disabled")
+
+
+def office_enabled(directory: Path | None = None) -> bool:
+    try:
+        return json.loads(((directory or settings_directory()) / "office.json").read_text(encoding="utf-8")) == "enabled"
+    except (OSError, ValueError):
+        return False
+
+
+def set_office_enabled(enabled: bool, directory: Path | None = None) -> None:
+    _write_json((directory or settings_directory()) / "office.json", "enabled" if enabled else "disabled")
 
 
 def preferred_librecad() -> Path | None:
